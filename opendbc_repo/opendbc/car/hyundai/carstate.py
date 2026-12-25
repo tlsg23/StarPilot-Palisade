@@ -462,7 +462,9 @@ class CarState(CarStateBase):
                             if main or button in ENABLE_BUTTONS), False)
       ret.blockPcmEnable = not set_or_resume or ret.brakePressed or ret.gasPressed
 
-    if self.can_limit_sources:
+    if is_blended(self.CP):
+      self.update_palisade_dashboard_limit(cp)
+    elif self.can_limit_sources:
       self.update_can_dashboard_limit(cp)
 
     # low speed steer alert hysteresis logic (only for cars with steer cut off above 10 m/s)
@@ -702,6 +704,22 @@ class CarState(CarStateBase):
 
     return ret
 
+  def update_palisade_dashboard_limit(self, cp):
+    # Mixed-bus Palisade: the cluster TSR value is on ECAN, not the Elantra camera bus.
+    signal = "CF_Lkas_TsrSpeed_Display_Clu"
+    stamp, expiry = parser_expiry(cp, "LKAS12", signal)
+    if stamp <= self.dashboard_limit.observation.observed_ns:
+      return
+
+    unit_stamp, unit_expiry = parser_expiry(cp, "CLU11", "CF_Clu_SPEED_UNIT")
+    raw = int(cp.vl["LKAS12"][signal])
+    status, speed = LimitStatus.UNKNOWN, 0.0
+    # Only the US mph encoding has been checked against recordings. No cruise offset.
+    if (unit_stamp > 0 and abs(unit_stamp - stamp) < unit_expiry - unit_stamp and
+        cp.vl["CLU11"]["CF_Clu_SPEED_UNIT"] == 1 and 5 <= raw <= 85 and raw % 5 == 0):
+      status, speed = hyundai_can_sign(raw, False)
+    self.dashboard_limit.update(stamp, status, speed, valid_until_ns=expiry)
+
   def update_can_dashboard_limit(self, cp):
     sample_ns, expiry = parser_expiry(cp, "Navi_HU", "SpeedLim_Nav_Clu")
     if sample_ns <= self.dashboard_limit.observation.observed_ns or not cp.ts_nanos["CLU11"]["CF_Clu_SPEED_UNIT"]:
@@ -887,7 +905,11 @@ class CarState(CarStateBase):
         msgs.append(("LCA11", 20))
       cam_msgs = [("CAM_0x2a4", 20)] if CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG else [
         ("LKAS11", 100), ("ALERTS_364", math.nan)]
-      return {Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, CanBus(CP).ECAN),
+      # Optional display data must never be required for vehicle CAN health.
+      msgs.append(("LKAS12", math.nan))
+      pt = CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, CanBus(CP).ECAN)
+      pt.message_states[0x53E].require_exact_size = True
+      return {Bus.pt: pt,
               Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_msgs, CanBus(CP).CAM)}
 
     msgs = [("CLU13", math.nan), ("BCM_PO_11", math.nan)] if CP.carFingerprint == CAR.HYUNDAI_ELANTRA_HEV_2024 else []
