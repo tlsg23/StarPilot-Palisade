@@ -1,5 +1,6 @@
 from opendbc.car.hyundai.generic_hda2_startup import carnival_long
 from opendbc.car.hyundai.discovery import kona_ev_non_scc_firmware
+from opendbc.car.hyundai.fingerprints import FW_VERSIONS
 from opendbc.car.hyundai.canfd_lfa_status import (CANFDClusterStatus, CANFDLfaStatus, CANFDLkasDamping,
                                                   preserves_stock_lfa, preserves_stock_lkas_damping, sportage_hybrid_handoff_profile)
 from opendbc.car.hyundai.left_paddle import has_left_paddle
@@ -64,6 +65,19 @@ def get_non_scc_cruise_signals(flags: int, car=None, car_fw=()) -> tuple[str, st
   if flags & HyundaiFlags.HYBRID:
     return "E_CRUISE_CONTROL", "CRUISE_LAMP_M", "E_CRUISE_CONTROL", "CRUISE_LAMP_S", "ELECT_GEAR", "SLC_SET_SPEED"
   return "EMS16", "CRUISE_LAMP_M", "EMS16", "CRUISE_LAMP_S", "LVR12", "CF_Lvr_CruiseSet"
+
+
+def palisade_dashboard_qualified(CP):
+  # This platform also includes Telluride. Only admit known US LX2 camera firmware
+  # on HDA II, the configuration on which the dashboard signal was observed.
+  if not is_blended(CP) or not CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG:
+    return False
+  ecu = structs.CarParams.Ecu.fwdCamera
+  known = {version for version in FW_VERSIONS[CAR.HYUNDAI_PALISADE_2023][(ecu, 0x7C4, None)]
+           if version.startswith(b"\xf1\x00LX2 MFC  AT USA LHD ")}
+  observed = {bytes(fw.fwVersion) for fw in CP.carFw
+              if fw.ecu == ecu and fw.address == 0x7C4 and fw.brand == "hyundai" and not fw.subAddress and not fw.logging}
+  return bool(observed) and observed <= known
 
 
 class CarState(CarStateBase):
@@ -159,6 +173,7 @@ class CarState(CarStateBase):
     self.ccnc_162_ts_ns = 0
     self.ccnc_1b5_ts_ns = 0
     self.dashboard_limit = LimitTracker()
+    self.palisade_dashboard_enabled = palisade_dashboard_qualified(CP)
     # The refresh Elantra has a qualified camera sign source.
     self.can_limit_sources = (not CP.flags & HyundaiFlags.CANFD and not is_blended(CP) and
                               CP.carFingerprint != CAR.HYUNDAI_ELANTRA_HEV_2024)
@@ -462,7 +477,7 @@ class CarState(CarStateBase):
                             if main or button in ENABLE_BUTTONS), False)
       ret.blockPcmEnable = not set_or_resume or ret.brakePressed or ret.gasPressed
 
-    if is_blended(self.CP):
+    if self.palisade_dashboard_enabled:
       self.update_palisade_dashboard_limit(cp)
     elif self.can_limit_sources:
       self.update_can_dashboard_limit(cp)
@@ -906,9 +921,12 @@ class CarState(CarStateBase):
       cam_msgs = [("CAM_0x2a4", 20)] if CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG else [
         ("LKAS11", 100), ("ALERTS_364", math.nan)]
       # Optional display data must never be required for vehicle CAN health.
-      msgs.append(("LKAS12", math.nan))
+      dashboard_enabled = palisade_dashboard_qualified(CP)
+      if dashboard_enabled:
+        msgs.append(("LKAS12", math.nan))
       pt = CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, CanBus(CP).ECAN)
-      pt.message_states[0x53E].require_exact_size = True
+      if dashboard_enabled:
+        pt.message_states[0x53E].require_exact_size = True
       return {Bus.pt: pt,
               Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_msgs, CanBus(CP).CAM)}
 
