@@ -2,8 +2,10 @@ import math
 from types import SimpleNamespace
 
 from opendbc.can.parser import CANParser
+from opendbc.car import structs
 from opendbc.car.dashboard_speed_limit import Status, Tracker
-from opendbc.car.hyundai.carstate import CarState
+from opendbc.car.hyundai.carstate import CarState, palisade_dashboard_qualified
+from opendbc.car.hyundai.values import CAR, HyundaiFlags
 
 
 def test_palisade_dashboard():
@@ -36,3 +38,24 @@ def test_palisade_dashboard():
   assert obs.status == Status.VALID and math.isclose(obs.speed_mps, 25 * 0.44704)
   assert sample(45, 25, bus=0) == obs
   assert obs.valid_until_ns < 45 * 100_000_000
+
+
+def test_palisade_dashboard_qualification():
+  def camera(version, *, logging=False):
+    return SimpleNamespace(ecu=structs.CarParams.Ecu.fwdCamera, address=0x7C4, brand="hyundai",
+                           subAddress=0, logging=logging, fwVersion=version)
+
+  lx2 = camera(b"\xf1\x00LX2 MFC  AT USA LHD 1.00 1.01 99211-S8600 230817")
+  telluride = camera(b"\xf1\x00ON  MFC  AT USA LHD 1.00 1.01 99211-S9160 230802")
+  unknown = camera(b"\xf1\x00LX2 MFC  AT USA LHD unknown")
+  def qualified(fw, *, model=CAR.HYUNDAI_PALISADE_2023, flags=HyundaiFlags.CANFD_LKA_STEER_MSG):
+    return palisade_dashboard_qualified(SimpleNamespace(carFingerprint=model, flags=flags, carFw=fw))
+
+  assert qualified([lx2])
+  assert not qualified([telluride])
+  assert not qualified([])
+  assert not qualified([unknown])
+  assert not qualified([lx2, telluride])
+  assert not qualified([lx2], flags=0)
+  assert not qualified([lx2], model=CAR.HYUNDAI_SONATA)
+  assert not qualified([camera(lx2.fwVersion, logging=True)])
