@@ -44,6 +44,7 @@ from openpilot.cereal import log
 from openpilot.cereal.services import SERVICE_LIST
 from openpilot.tools.replay.display_clock import BOOT_TIME_SERVICES
 from opendbc.car.gm.values import bolt_pedal_in_drive_requires_low
+from opendbc.car.hyundai.palisade_dashboard import DashboardProfile, dashboard_profile
 from opendbc.car.subaru.values import CAR as SUBARU_CAR, FROGGER_ANGLE_SIBLINGS
 from opendbc.car.structs import car as car_schema
 from openpilot.starpilot.ui.device_state import DeviceRequest, DeviceState
@@ -51,7 +52,8 @@ from openpilot.starpilot.ui.home_state import DriveStatsData, HomeMode, HomeStat
 from openpilot.starpilot.models.jetlink_status import JetlinkStatusFeed
 from openpilot.starpilot.ui.onroad_state import conditional_lead_from_message
 from openpilot.starpilot.ui.onroad_state import (AlertSize, BorderSignals, ObservationKind, OnroadAlert,
-                                                OnroadState, SpeedLimitObservation, is_personality_notice, speed_limit_from_message)
+                                                OnroadState, SpeedLimitObservation, is_personality_notice, speed_limit_from_message,
+                                                with_palisade_dashboard_diagnostic)
 from openpilot.starpilot.ui.unified_speed_presentation import (displayed_adjusted_limit_mps, displayed_limit_mps,
                                                               positive, retaining_limit)
 from openpilot.starpilot.ui.onroad_stopped_timer import StoppedTimer
@@ -164,6 +166,18 @@ def display_message(sm: Any, service: str, now_ns: int, *, after_frame: int = 0)
       # Account for qlog decimation during replay.
       max_age_ns = max(max_age_ns, min(1_000_000_000, int(2e9 * spec.decimation / spec.frequency)))
   return _message_at_age(sm, service, now_ns, after_frame, max_age_ns)
+
+
+def palisade_diagnostic_speed(cp, companion, *, stamp: int, car_stamp: int, now_ns: int) -> float | None:
+  """An optional, current-drive companion's candidate; only for UI display."""
+  if cp is None or companion is None:
+    return None
+  value = _finite(getattr(companion, 'dashboardSpeedLimit', None), positive=True)
+  if (value is not None and 0 < stamp == int(companion.sourceCarStateMonoTime) <= now_ns and
+      now_ns - stamp <= 200_000_000 and 0 < car_stamp <= now_ns and abs(car_stamp - stamp) <= 20_000_000 and
+      dashboard_profile(cp) is DashboardProfile.DIAGNOSTIC):
+    return value
+  return None
 
 
 def display_aol_latch(sm: Any, now_ns: int, *, after_frame: int) -> bool:
@@ -772,6 +786,14 @@ class RuntimeSnapshotAdapter:
     # openpilot/starpilot/ui/old_starpilot_route_shim.py.
     observation = speed_limit_fallback(ui, observation, now_ns, cruise_kph=cruise,
                                       car=display_car if display_car_valid else None, read_message=display_message)
+    # Display-only Palisade discovery: read a fresh, paired companion after
+    # sign caching/fallback. Neither the main SLC sign nor its actions change.
+    diagnostic = display_message(sm, 'starpilotCarState', now_ns, after_frame=after) if started and show_slc and display_car_valid else None
+    if diagnostic is not None:
+      diagnostic_speed = palisade_diagnostic_speed(cp, diagnostic, stamp=int(sm.logMonoTime['starpilotCarState']),
+                                                  car_stamp=int(sm.logMonoTime['carState']), now_ns=now_ns)
+      if diagnostic_speed is not None:
+        observation = with_palisade_dashboard_diagnostic(observation, diagnostic_speed)
     experimental = bool(display_selfdrive.experimentalMode) if display_selfdrive is not None else bool(self._saved_e2e)
     observed_experimental = bool(display_selfdrive.experimentalMode) if display_selfdrive is not None else False
     try:

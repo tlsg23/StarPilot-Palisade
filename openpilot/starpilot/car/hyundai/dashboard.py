@@ -1,7 +1,9 @@
-"""Optional Hyundai CAN-FD camera stop-sign and EV drive-mode observations; never a longitudinal control grant."""
+"""Optional Hyundai dashboard observations; never a longitudinal control grant."""
 import time
 
+from opendbc.car.dashboard_speed_limit import Status
 from opendbc.car.hyundai.values import HyundaiFlags
+from openpilot.cereal import messaging
 from openpilot.starpilot.car.mazda.dashboard import write_stop_sign
 
 DRIVE_MODE_MAX_AGE_NS = 2_000_000_000
@@ -14,10 +16,28 @@ def capable(cp):
 
 
 def compose(cp, parsed, state, message, *, car_state_stamp):
+  message = write_palisade_diagnostic(parsed, state, message, car_state_stamp=car_state_stamp)
   if not capable(cp):
     return message
   message = write_stop_sign(parsed, state, message, car_state_stamp=car_state_stamp)
   return write_drive_mode(parsed, state, message)
+
+
+def write_palisade_diagnostic(parsed, state, message, *, car_state_stamp):
+  tracker = getattr(parsed, 'palisade_dashboard_diagnostic', None)
+  if tracker is None:
+    return message
+  if message is None:
+    message = messaging.new_message('starpilotCarState', valid=bool(state.canValid), logMonoTime=car_state_stamp)
+    message.starpilotCarState.sourceCarStateMonoTime = car_state_stamp
+  # Legacy companion field is display/logging only. Never populate the
+  # qualified slcDashboardObservation or alter the SLC dashboard tracker.
+  observation = tracker.observation
+  message.starpilotCarState.dashboardSpeedLimit = 0.0
+  if (state.canValid and not state.canTimeout and observation.status is Status.VALID and
+      0 < observation.observed_ns <= car_state_stamp <= observation.valid_until_ns):
+    message.starpilotCarState.dashboardSpeedLimit = observation.speed_mps
+  return message
 
 
 def write_drive_mode(parsed, state, message):

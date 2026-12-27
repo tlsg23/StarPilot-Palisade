@@ -1,6 +1,6 @@
 from opendbc.car.hyundai.generic_hda2_startup import carnival_long
 from opendbc.car.hyundai.discovery import kona_ev_non_scc_firmware
-from opendbc.car.hyundai.fingerprints import FW_VERSIONS
+from opendbc.car.hyundai.palisade_dashboard import DashboardProfile, dashboard_profile
 from opendbc.car.hyundai.canfd_lfa_status import (CANFDClusterStatus, CANFDLfaStatus, CANFDLkasDamping,
                                                   preserves_stock_lfa, preserves_stock_lkas_damping, sportage_hybrid_handoff_profile)
 from opendbc.car.hyundai.left_paddle import has_left_paddle
@@ -68,19 +68,8 @@ def get_non_scc_cruise_signals(flags: int, car=None, car_fw=()) -> tuple[str, st
 
 
 def palisade_dashboard_qualified(CP):
-  # This platform also includes Telluride. Only admit known US LX2 camera firmware
-  # on HDA II, the configuration on which the dashboard signal was observed.
-  if not is_blended(CP) or not CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG:
-    return False
-  ecu = structs.CarParams.Ecu.fwdCamera
-  known = {version for version in FW_VERSIONS[CAR.HYUNDAI_PALISADE_2023][(ecu, 0x7C4, None)]
-           if version.startswith(b"\xf1\x00LX2 MFC  AT USA LHD ")}
-  # Dashboard-only qualification: this exact US LX2 HDA II camera was verified from
-  # recorded CLU11 and LKAS12 data. Do not change general firmware matching.
-  known.add(b"\xf1\x00LX2 MFC  AT USA LHD 1.00 1.02 99211-S8600 231207")
-  observed = {bytes(fw.fwVersion) for fw in CP.carFw
-              if fw.ecu == ecu and fw.address == 0x7C4 and fw.brand == "hyundai" and not fw.subAddress and not fw.logging}
-  return bool(observed) and observed <= known
+  # Compatibility: qualification means trusted for SLC, never diagnostic.
+  return dashboard_profile(CP) is DashboardProfile.TRUSTED
 
 
 class CarState(CarStateBase):
@@ -176,7 +165,9 @@ class CarState(CarStateBase):
     self.ccnc_162_ts_ns = 0
     self.ccnc_1b5_ts_ns = 0
     self.dashboard_limit = LimitTracker()
-    self.palisade_dashboard_enabled = palisade_dashboard_qualified(CP)
+    palisade_profile = dashboard_profile(CP)
+    self.palisade_dashboard_enabled = palisade_profile is DashboardProfile.TRUSTED
+    self.palisade_dashboard_diagnostic = LimitTracker() if palisade_profile is DashboardProfile.DIAGNOSTIC else None
     # The refresh Elantra has a qualified camera sign source.
     self.can_limit_sources = (not CP.flags & HyundaiFlags.CANFD and not is_blended(CP) and
                               CP.carFingerprint != CAR.HYUNDAI_ELANTRA_HEV_2024)
@@ -480,7 +471,7 @@ class CarState(CarStateBase):
                             if main or button in ENABLE_BUTTONS), False)
       ret.blockPcmEnable = not set_or_resume or ret.brakePressed or ret.gasPressed
 
-    if self.palisade_dashboard_enabled:
+    if self.palisade_dashboard_enabled or self.palisade_dashboard_diagnostic is not None:
       self.update_palisade_dashboard_limit(cp)
     elif self.can_limit_sources:
       self.update_can_dashboard_limit(cp)
@@ -725,8 +716,12 @@ class CarState(CarStateBase):
   def update_palisade_dashboard_limit(self, cp):
     # Mixed-bus Palisade: the cluster TSR value is on ECAN, not the Elantra camera bus.
     signal = "CF_Lkas_TsrSpeed_Display_Clu"
+    # Diagnostic samples never enter dashboard_limit, the SLC evidence tracker.
+    tracker = self.dashboard_limit if self.palisade_dashboard_enabled else self.palisade_dashboard_diagnostic
+    if tracker is None:
+      return
     stamp, expiry = parser_expiry(cp, "LKAS12", signal)
-    if stamp <= self.dashboard_limit.observation.observed_ns:
+    if stamp <= tracker.observation.observed_ns:
       return
 
     unit_stamp, unit_expiry = parser_expiry(cp, "CLU11", "CF_Clu_SPEED_UNIT")
@@ -736,7 +731,7 @@ class CarState(CarStateBase):
     if (unit_stamp > 0 and abs(unit_stamp - stamp) < unit_expiry - unit_stamp and
         cp.vl["CLU11"]["CF_Clu_SPEED_UNIT"] == 1 and 5 <= raw <= 85 and raw % 5 == 0):
       status, speed = hyundai_can_sign(raw, False)
-    self.dashboard_limit.update(stamp, status, speed, valid_until_ns=expiry)
+    tracker.update(stamp, status, speed, valid_until_ns=expiry)
 
   def update_can_dashboard_limit(self, cp):
     sample_ns, expiry = parser_expiry(cp, "Navi_HU", "SpeedLim_Nav_Clu")
@@ -924,7 +919,7 @@ class CarState(CarStateBase):
       cam_msgs = [("CAM_0x2a4", 20)] if CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG else [
         ("LKAS11", 100), ("ALERTS_364", math.nan)]
       # Optional display data must never be required for vehicle CAN health.
-      dashboard_enabled = palisade_dashboard_qualified(CP)
+      dashboard_enabled = dashboard_profile(CP) is not DashboardProfile.DISABLED
       if dashboard_enabled:
         msgs.append(("LKAS12", math.nan))
       pt = CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, CanBus(CP).ECAN)

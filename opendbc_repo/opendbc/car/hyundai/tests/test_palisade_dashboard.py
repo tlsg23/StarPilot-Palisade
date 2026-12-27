@@ -5,13 +5,16 @@ from opendbc.can.parser import CANParser
 from opendbc.car import structs
 from opendbc.car.dashboard_speed_limit import Status, Tracker
 from opendbc.car.hyundai.carstate import CarState, palisade_dashboard_qualified
+from opendbc.car.hyundai.palisade_dashboard import DashboardProfile, dashboard_profile
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
 
 
-def test_palisade_dashboard():
+def check_palisade_dashboard(*, diagnostic):
   cp = CANParser("hyundai_palisade_2023_generated", [("CLU11", 50), ("LKAS12", math.nan)], 1)
   cp.message_states[0x53E].require_exact_size = True
-  car = SimpleNamespace(dashboard_limit=Tracker())
+  car = SimpleNamespace(dashboard_limit=Tracker(), palisade_dashboard_enabled=not diagnostic,
+                        palisade_dashboard_diagnostic=Tracker() if diagnostic else None)
+  tracker = car.palisade_dashboard_diagnostic if diagnostic else car.dashboard_limit
 
   def sample(tick, speed, *, bus=1, length=8, unit=1):
     # The navigation-display byte is deliberately different.
@@ -21,7 +24,10 @@ def test_palisade_dashboard():
       packets.insert(0, (0x4F1, bytes([0, 0, unit << 1, 0]), 1))
     cp.update([(tick * 100_000_000, packets)])
     CarState.update_palisade_dashboard_limit(car, cp)
-    return car.dashboard_limit.observation
+    if diagnostic:
+      assert car.dashboard_limit.observation.status == Status.UNKNOWN
+      assert car.dashboard_limit.observation.speed_mps == 0.0
+    return tracker.observation
 
   for tick in range(1, 15):
     obs = sample(tick, 45)
@@ -41,6 +47,14 @@ def test_palisade_dashboard():
     assert obs.status == Status.VALID and math.isclose(obs.speed_mps, speed * 0.44704)
   assert sample(49, 25, bus=0) == obs
   assert obs.valid_until_ns < 49 * 100_000_000
+
+
+def test_palisade_dashboard():
+  check_palisade_dashboard(diagnostic=False)
+
+
+def test_palisade_dashboard_diagnostic_never_feeds_slc():
+  check_palisade_dashboard(diagnostic=True)
 
 
 def test_palisade_dashboard_qualification():
@@ -73,3 +87,41 @@ def test_palisade_dashboard_qualification():
   assert not qualified([lx2], flags=0)
   assert not qualified([lx2], model=CAR.HYUNDAI_SONATA)
   assert not qualified([camera(lx2.fwVersion, logging=True)])
+
+
+def test_palisade_dashboard_discovery_scope():
+  def camera(part, *, release=b"1.00 1.03", build=b"251101", prefix=b"LX2 MFC  AT USA LHD ", **overrides):
+    attrs = dict(ecu=structs.CarParams.Ecu.fwdCamera, address=0x7C4, brand="hyundai",
+                 subAddress=0, logging=False,
+                 fwVersion=b"\xf1\x00" + prefix + release + b" " + part + b" " + build)
+    return SimpleNamespace(**(attrs | overrides))
+
+  def profile(*cameras, model=CAR.HYUNDAI_PALISADE_2023, flags=HyundaiFlags.CANFD_LKA_STEER_MSG, vin="0" * 17):
+    return dashboard_profile(SimpleNamespace(carFingerprint=model, flags=flags, carFw=cameras, carVin=vin))
+
+  for part in (b"99211-S8150", b"99211-S8600", b"99211-S8700"):
+    assert profile(camera(part)) is DashboardProfile.DIAGNOSTIC
+    for year in "PRS":
+      assert profile(camera(part), vin="KM8R74GE0" + year + "U000001") is DashboardProfile.DIAGNOSTIC
+  exact = ((b"99211-S8150", b"1.00 1.04", b"220622"),
+           (b"99211-S8600", b"1.00 1.01", b"230817"),
+           (b"99211-S8700", b"1.00 1.00", b"240221"),
+           (b"99211-S8600", b"1.00 1.02", b"231207"))
+  for part, release, build in exact:
+    assert profile(camera(part, release=release, build=build)) is DashboardProfile.TRUSTED
+  candidate = camera(b"99211-S8600")
+  assert profile() is DashboardProfile.DISABLED
+  assert profile(candidate, flags=0) is DashboardProfile.DISABLED
+  assert profile(candidate, model=CAR.HYUNDAI_SONATA) is DashboardProfile.DISABLED
+  for year in "LMNTVWXY":
+    assert profile(candidate, vin="KM8R74GE0" + year + "U000001") is DashboardProfile.DISABLED
+  assert profile(candidate, vin="not-a-vin") is DashboardProfile.DISABLED
+  assert profile(candidate, camera(b"99211-S8700")) is DashboardProfile.DISABLED
+  assert profile(candidate, camera(b"99211-S8600", build=b"250101")) is DashboardProfile.DIAGNOSTIC
+  for rejected in (camera(b"99211-S9999"), camera(b"99211-S9160", prefix=b"ON  MFC  AT USA LHD "),
+                   camera(b"99211-S8600", prefix=b"LX2 MFC  AT RUS LHD "), camera(b"99211-S8600", build=b"bad"),
+                   camera(b"99211-S8600", release=b"unknown"), camera(b"99211-S8600", address=0x7C5),
+                   camera(b"99211-S8600", logging=True), camera(b"99211-S8600", brand="kia"),
+                   camera(b"99211-S8600", subAddress=1)):
+    assert profile(rejected) is DashboardProfile.DISABLED
+  assert profile(candidate, camera(b"99211-S9160", prefix=b"ON  MFC  AT USA LHD ")) is DashboardProfile.DISABLED
