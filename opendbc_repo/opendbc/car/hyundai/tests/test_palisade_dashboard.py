@@ -36,8 +36,11 @@ def test_palisade_dashboard():
   assert sample(24, 37).status == Status.UNKNOWN
   obs = sample(25, 25)
   assert obs.status == Status.VALID and math.isclose(obs.speed_mps, 25 * 0.44704)
-  assert sample(45, 25, bus=0) == obs
-  assert obs.valid_until_ns < 45 * 100_000_000
+  for tick, speed in ((26, 35), (27, 45), (28, 70), (29, 80)):
+    obs = sample(tick, speed)
+    assert obs.status == Status.VALID and math.isclose(obs.speed_mps, speed * 0.44704)
+  assert sample(49, 25, bus=0) == obs
+  assert obs.valid_until_ns < 49 * 100_000_000
 
 
 def test_palisade_dashboard_qualification():
@@ -51,7 +54,18 @@ def test_palisade_dashboard_qualification():
   def qualified(fw, *, model=CAR.HYUNDAI_PALISADE_2023, flags=HyundaiFlags.CANFD_LKA_STEER_MSG):
     return palisade_dashboard_qualified(SimpleNamespace(carFingerprint=model, flags=flags, carFw=fw))
 
+  # Exact US LX2 HDA II front-camera firmware observed in the test drive.
+  recorded_lx2 = camera(b"\xf1\x00LX2 MFC  AT USA LHD 1.00 1.02 99211-S8600 231207")
+  unverified_lx2 = camera(b"\xf1\x00LX2 MFC  AT USA LHD 1.00 1.02 99211-S8600 231208")
   assert qualified([lx2])
+  assert qualified([recorded_lx2])
+  assert qualified([lx2, recorded_lx2])
+  assert not qualified([unverified_lx2])
+  assert not qualified([recorded_lx2, unverified_lx2])
+  assert not qualified([recorded_lx2, telluride])
+  assert not qualified([recorded_lx2], flags=0)
+  assert not qualified([recorded_lx2], model=CAR.HYUNDAI_SONATA)
+  assert not qualified([camera(recorded_lx2.fwVersion, logging=True)])
   assert not qualified([telluride])
   assert not qualified([])
   assert not qualified([unknown])

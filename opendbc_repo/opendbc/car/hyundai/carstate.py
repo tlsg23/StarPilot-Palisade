@@ -75,6 +75,9 @@ def palisade_dashboard_qualified(CP):
   ecu = structs.CarParams.Ecu.fwdCamera
   known = {version for version in FW_VERSIONS[CAR.HYUNDAI_PALISADE_2023][(ecu, 0x7C4, None)]
            if version.startswith(b"\xf1\x00LX2 MFC  AT USA LHD ")}
+  # Dashboard-only qualification: this exact US LX2 HDA II camera was verified from
+  # recorded CLU11 and LKAS12 data. Do not change general firmware matching.
+  known.add(b"\xf1\x00LX2 MFC  AT USA LHD 1.00 1.02 99211-S8600 231207")
   observed = {bytes(fw.fwVersion) for fw in CP.carFw
               if fw.ecu == ecu and fw.address == 0x7C4 and fw.brand == "hyundai" and not fw.subAddress and not fw.logging}
   return bool(observed) and observed <= known
