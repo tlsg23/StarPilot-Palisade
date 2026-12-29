@@ -21,7 +21,7 @@ class ReadOnlyParams:
     (self.root / ENABLE).write_bytes(b"1")
 
   def get_param_path(self, key):
-    if key not in (ENABLE, "SettingsAdvanced"):
+    if key not in (ENABLE, "SettingsAdvanced", "IsOffroad"):
       raise KeyError(key)
     return str(self.root / key)
 
@@ -110,7 +110,8 @@ class TestPhysicalStartupEvidence(unittest.TestCase):
                     safetyModel="noOutput", controlsAllowed=False)
     self.car = NS(canValid=True, canTimeout=False, standstill=True, gearShifter="park")
     self.selfdrive = NS(enabled=False, active=False)
-    values = {"pandaStates": [self.panda], "carState": self.car, "selfdriveState": self.selfdrive}
+    values = {"pandaStates": [self.panda], "carState": self.car, "selfdriveState": self.selfdrive,
+              "deviceState": NS(started=False)}
     class Messages(dict):
       pass
     self.sm = Messages(values)
@@ -150,6 +151,52 @@ class TestPhysicalStartupEvidence(unittest.TestCase):
     self.sm.valid["pandaStates"] = True
     self.now += 1_000_000_000
     self.assertFalse(self.allowed())
+
+  def bench_fixture(self):
+    self.panda.harnessStatus = "notConnected"
+    self.panda.ignitionLine = False
+    self.sm.valid["carState"] = self.sm.valid["selfdriveState"] = False
+
+  def bench_allowed(self):
+    return self.physical.status(require_bench=True)["allowed"]
+
+  def test_disconnected_bench_without_vehicle_gear(self):
+    self.bench_fixture()
+    self.assertTrue(self.bench_allowed())
+    self.assertFalse(self.allowed())  # Existing connected-only path stays locked.
+
+  def test_bench_requires_confirmed_disconnection(self):
+    self.bench_fixture()
+    for harness in ("normal", "flipped", "unknown"):
+      self.panda.harnessStatus = harness
+      self.assertFalse(self.bench_allowed())
+    self.panda.harnessStatus = "notConnected"
+    self.panda.pandaType = "unknown"
+    self.assertFalse(self.bench_allowed())
+    self.sm["pandaStates"] = []
+    self.assertFalse(self.bench_allowed())
+
+  def test_bench_requires_fresh_offroad_and_passive_panda(self):
+    self.bench_fixture()
+    for field, value in (("ignitionLine", True), ("ignitionCan", True),
+                         ("controlsAllowed", True), ("safetyModel", "hyundaiCanfd")):
+      before = getattr(self.panda, field)
+      setattr(self.panda, field, value)
+      self.assertFalse(self.bench_allowed())
+      setattr(self.panda, field, before)
+    self.sm["deviceState"].started = True
+    self.assertFalse(self.bench_allowed())
+    self.sm["deviceState"].started = False
+    for service in ("pandaStates", "deviceState"):
+      for metadata in (self.sm.seen, self.sm.alive, self.sm.valid):
+        metadata[service] = False
+        self.assertFalse(self.bench_allowed())
+        metadata[service] = True
+      stamp = self.sm.logMonoTime[service]
+      self.sm.logMonoTime[service] = self.now - 2_000_000_000
+      self.assertFalse(self.bench_allowed())
+      self.sm.logMonoTime[service] = stamp
+    self.assertTrue(self.bench_allowed())
 
   def test_engagement_and_missing_car_evidence_block_ignition_on(self):
     self.selfdrive.enabled = True

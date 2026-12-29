@@ -356,8 +356,16 @@ class LiveContextSource:
         if self.physical is None:
           from openpilot.starpilot.drive_state.evidence import PhysicalSource
           self.physical = PhysicalSource(messages, mono=self.mono_clock, boot=self.boot_clock)
-        return (self.physical.status(require_park=True, require_connected_harness=True)["allowed"] or
-                self.physical.status(require_ignition_off=True, require_connected_harness=True)["allowed"])
+        if (self.physical.status(require_park=True, require_connected_harness=True)["allowed"] or
+            self.physical.status(require_ignition_off=True, require_connected_harness=True)["allowed"]):
+          return True
+        # This is only a saved startup preference, not permission to change
+        # the current enable state. Allow it on a verified disconnected bench.
+        offroad, readable = read_saved(self.params, "IsOffroad", 8)
+        if not readable or offroad != b"1" or not self.physical.status(require_bench=True)["allowed"]:
+          return False
+        offroad, readable = read_saved(self.params, "IsOffroad", 8)
+        return bool(readable and offroad == b"1")
       except (OSError, RuntimeError, AttributeError, KeyError, TypeError, ValueError):
         return False
 

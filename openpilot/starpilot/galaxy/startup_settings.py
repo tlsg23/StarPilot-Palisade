@@ -21,7 +21,7 @@ class StartupSettingsOwner:
     saved = read_preference_state(self.root)
     parked = self.authorized()
     reason = ("Invalid or unreadable saved preference; passive startup is used. Review it on the Comma."
-              if not saved.valid else "Confirmed Park or ignition off with the vehicle connected is required."
+              if not saved.valid else "Confirmed Park, connected ignition-off, or a confirmed disconnected and offroad device is required."
               if not parked else "")
     try:
       enabled, readable = read_saved(self.params, ENABLE, 8)

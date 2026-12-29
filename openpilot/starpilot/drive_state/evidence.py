@@ -22,7 +22,7 @@ class PhysicalSource:
   def allowed(self) -> bool:
     return self.status()['allowed']
 
-  def status(self, *, updating_offroad=False, require_park=False, require_ignition_off=False, require_connected_harness=False):
+  def status(self, *, updating_offroad=False, require_park=False, require_ignition_off=False, require_connected_harness=False, require_bench=False):
     def result(allowed, reason=None):
       return {'allowed': bool(allowed), 'reason': reason}
     with self.lock:
@@ -49,7 +49,7 @@ class PhysicalSource:
           self.floor = now
         self.offset = offset
 
-        def fresh(service, python=False):
+        def fresh(service, python=False, ttl=None):
           stamp = int(sm.logMonoTime[service])
           receipt = int(sm.recv_time[service] * 1e9)
           if not all((sm.seen[service], sm.alive[service], sm.valid[service])) or receipt <= self.floor:
@@ -57,7 +57,7 @@ class PhysicalSource:
           if python and stamp <= self.floor:
             return False
           age = now - stamp if python else boot - stamp
-          ttl = PYTHON_TTL_NS if python else PANDA_TTL_NS
+          ttl = (PYTHON_TTL_NS if python else PANDA_TTL_NS) if ttl is None else ttl
           return stamp > 0 and 0 <= age <= ttl and 0 <= now - receipt <= ttl
 
         if not fresh('pandaStates'):
@@ -65,6 +65,15 @@ class PhysicalSource:
         pandas = sm['pandaStates']
         if len(pandas) == 0 or any(str(p.pandaType) == 'unknown' for p in pandas):
           return result(False, 'No recognized Panda is reporting vehicle status')
+        if require_bench:
+          # An explicitly disconnected harness is different from missing Panda
+          # data. Do not infer a bench from a timeout or forced Offroad alone.
+          if not fresh('deviceState', True, DEVICE_TTL_NS) or sm['deviceState'].started:
+            return result(False, 'Fresh device offroad status is required')
+          safe = all(str(p.harnessStatus) == 'notConnected' and
+                     not (p.ignitionLine or p.ignitionCan or p.controlsAllowed) and
+                     str(p.safetyModel) == 'noOutput' for p in pandas)
+          return result(safe, None if safe else 'A disconnected, passive Panda must confirm bench operation')
         if require_connected_harness and any(str(p.harnessStatus) not in ('normal', 'flipped') for p in pandas):
           return result(False, 'Connect the vehicle harness before changing this setting')
         ignition = any(p.ignitionLine or p.ignitionCan for p in pandas)
