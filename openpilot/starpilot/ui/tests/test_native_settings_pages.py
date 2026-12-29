@@ -506,13 +506,16 @@ class NativeSettingsPageTests(unittest.TestCase):
     source = Path('openpilot/selfdrive/ui/layouts/settings/toggles.py')
     layout = next(node for node in ast.parse(source.read_text()).body if isinstance(node, ast.ClassDef) and node.name == 'TogglesLayout')
     methods = {'_update_toggles', '_update_state', '_toggle_callback', '_toggle_action',
-               'request_toggle', 'request_personality', '_set_longitudinal_personality'}
+               'request_toggle', 'request_personality', '_set_longitudinal_personality',
+               '_session_parked', '_enable_change_allowed', '_dashcam_preference_allowed'}
     layout.bases = []
     layout.body = [node for node in layout.body if isinstance(node, ast.FunctionDef) and node.name in methods]
-    ui = NS(CP=None, engaged=False, parked=True, update_params=Mock(), sm=NS(updated={'selfdriveState': False}))
+    from openpilot.starpilot.drive_state.dashcam_startup import session_change_allowed
+    ui = NS(CP=None, engaged=False, parked=True, started=False, ignition=False, update_params=Mock(), sm=NS(updated={'selfdriveState': False}))
     app = NS(push_widget=Mock())
     namespace = ModuleType('toggles_controller_test')
-    namespace.__dict__.update(tr=lambda text: text, ui_state=ui, ToggleAction=ToggleAction)
+    namespace.__dict__.update(tr=lambda text: text, ui_state=ui, ToggleAction=ToggleAction,
+                              session_change_allowed=session_change_allowed, native_parked=lambda ui: ui.parked)
     exec(compile(ast.Module(body=[layout], type_ignores=[]), str(source), 'exec'), namespace.__dict__)
     owner = namespace.TogglesLayout()
     class SavedParams(Params):
@@ -531,7 +534,11 @@ class NativeSettingsPageTests(unittest.TestCase):
     experimental.set_description = Mock()
     with patch.object(gui_app, 'font', return_value=rl.Font()):
       personality = item('Driving Personality', MultipleButtonAction(['Aggressive', 'Standard', 'Relaxed'], 255, selected_index=1))
-    owner._toggles = {'IsLdwEnabled': toggle, 'ExperimentalMode': experimental, 'IsRhdDetected': rhd}
+    owner._dashcam_vehicle = NS(status=lambda **kwargs: {'allowed': ui.parked})
+    enable = item('Enable openpilot', ToggleAction())
+    dashcam = item('Start in Dashcam Mode', ToggleAction())
+    owner._toggles = {'IsLdwEnabled': toggle, 'ExperimentalMode': experimental, 'IsRhdDetected': rhd,
+                      'OpenpilotEnabledToggle': enable, 'StartInDashcamMode': dashcam}
     owner._toggle_defs = dict.fromkeys(owner._toggles, ('', '', '', False))
     owner._locked_toggles = set()
     owner._slc_offsets = NS(_raw=lambda key: b'0')
@@ -563,6 +570,18 @@ class NativeSettingsPageTests(unittest.TestCase):
       pane._update_state()
       self.assertEqual(saved['ExperimentalMode'], desired)
       self.assertEqual(pane.snapshot().rows[2].value, 'On' if desired else 'Off')
+    # Opting in does not turn controls on. Only a confirmed Park during ignition may enable them.
+    ui.engaged, ui.parked = False, True
+    assert owner.request_toggle('StartInDashcamMode', True)
+    saved.put_bool('OpenpilotEnabledToggle', False, block=True)
+    assert not owner.request_toggle('OpenpilotEnabledToggle', True)
+    ui.started, ui.ignition, ui.parked = True, True, False
+    assert not owner.request_toggle('OpenpilotEnabledToggle', True)
+    ui.parked = True
+    owner._toggle_defs['OpenpilotEnabledToggle'] = ('', '', '', True)
+    assert owner.request_toggle('OpenpilotEnabledToggle', True)
+    assert saved.get_bool('OpenpilotEnabledToggle')
+    assert saved.get_bool('OnroadCycleRequested')
     app.push_widget.assert_not_called()
 
   def test_native_choice_editor_preserves_position_done_and_touch_guards(self):
