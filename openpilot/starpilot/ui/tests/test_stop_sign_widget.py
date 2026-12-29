@@ -66,3 +66,34 @@ class TestStopSignWidget(unittest.TestCase):
     with patch('openpilot.starpilot.ui.stop_sign_widget.draw_stop_sign') as draw:
       widget.render(state)
     draw.assert_called_once()
+
+
+  def test_palisade_sign_display_is_fresh_and_preserves_vision_stop(self):
+    state = replace(self.state(), stop_sign_observed_ns=0, palisade_traffic_sign_observed_ns=9_900_000_000)
+    for code in (1, 8, 9):
+      with patch('openpilot.starpilot.ui.stop_sign_widget.draw_factory_sign') as draw:
+        render_stop_sign(NS(profile=Profile.COMPACT), replace(state, palisade_traffic_sign=code))
+        self.assertEqual(int(draw.call_args.args[3]), code)
+      with patch('openpilot.starpilot.ui.stop_sign_widget.draw_factory_sign') as draw:
+        render_stop_sign(NS(profile=Profile.COMPACT), replace(state, palisade_traffic_sign=code,
+                                                              palisade_traffic_sign_observed_ns=9_700_000_000))
+        draw.assert_not_called()
+    with patch('openpilot.starpilot.ui.stop_sign_widget.draw_factory_sign') as factory, \
+         patch('openpilot.starpilot.ui.stop_sign_widget.draw_stop_sign') as vision:
+      render_stop_sign(NS(profile=Profile.COMPACT), replace(state, palisade_traffic_sign=9,
+                                                            stop_sign_observed_ns=9_000_000_000))
+      factory.assert_not_called()
+      vision.assert_called_once()
+
+  def test_palisade_sign_shapes_and_source_label(self):
+    from opendbc.car.hyundai.palisade_dashboard import TrafficSign
+    from openpilot.starpilot.ui.stop_sign_widget import draw_factory_sign
+    fonts = NS(profile=Profile.COMPACT, horizontal_ink=lambda *args: (0., 30.),
+               vertical_ink=lambda *args: (0., 15.))
+    for sign, shape_edges, label in ((TrafficSign.STOP, 8, 'STOP'), (TrafficSign.YIELD, 3, 'YIELD'),
+                                     (TrafficSign.CAUTION, 4, 'CAUTION')):
+      with patch('openpilot.starpilot.ui.stop_sign_widget.draw_line') as edges, \
+           patch('openpilot.starpilot.ui.stop_sign_widget.draw_text') as draw:
+        draw_factory_sign(fonts, 0., 0., sign, scale=.7)
+        self.assertEqual(edges.call_count, shape_edges)
+        self.assertEqual([call.args[1] for call in draw.call_args_list], [label, 'DASH'])

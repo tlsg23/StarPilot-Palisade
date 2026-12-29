@@ -3,10 +3,11 @@
 Never use a diagnostic profile for speed-limit control, firmware matching,
 or control authority. The shared platform also contains Kia Telluride.
 """
-from enum import Enum
+from enum import Enum, IntEnum
 import re
 
 from opendbc.car import structs
+from opendbc.car.dashboard_speed_limit import parser_expiry
 from opendbc.car.hyundai.values import HyundaiFlags, is_blended
 
 
@@ -52,3 +53,40 @@ def dashboard_profile(CP) -> DashboardProfile:
   if all(families) and len({match[1] for match in families}) == 1:
     return DashboardProfile.DIAGNOSTIC
   return DashboardProfile.DISABLED
+
+class TrafficSign(IntEnum):
+  NONE = 0
+  CAUTION = 1  # DBC Slow/Caution; can accompany a school-zone limit, not proof it is active.
+  STOP = 8
+  YIELD = 9
+
+
+TRAFFIC_SIGN_MAX_AGE_NS = 250_000_000
+
+
+def read_traffic_sign(parser):
+  """Read the already-qualified, exact-size LKAS12 receive-only signal."""
+  stamp, expiry = parser_expiry(parser, "LKAS12", "Sign_detected")
+  if not 0 < stamp < expiry:
+    return None
+  try:
+    raw = parser.vl["LKAS12"]["Sign_detected"]
+    sign = TrafficSign(raw)
+  except (KeyError, TypeError, ValueError):
+    sign = TrafficSign.NONE
+  return sign, stamp, expiry
+
+
+def fresh_traffic_sign(observation, *, now_boot_ns, now_mono_ns, car_state_stamp):
+  """Fail closed on stale/unknown evidence; bridge the same clocks as Mazda."""
+  if type(observation) is not tuple or len(observation) != 3:
+    return TrafficSign.NONE
+  sign, stamp, expiry = observation
+  if not isinstance(sign, TrafficSign) or not all(type(v) is int for v in (stamp, expiry, now_boot_ns, now_mono_ns, car_state_stamp)):
+    return TrafficSign.NONE
+  age = now_boot_ns - stamp
+  source_mono_ns = now_mono_ns - age
+  if (0 < stamp <= now_boot_ns <= expiry and 0 <= age <= TRAFFIC_SIGN_MAX_AGE_NS and
+      0 < source_mono_ns <= car_state_stamp <= now_mono_ns):
+    return sign
+  return TrafficSign.NONE
