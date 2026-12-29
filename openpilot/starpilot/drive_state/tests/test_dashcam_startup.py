@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from openpilot.starpilot.drive_state.dashcam_startup import (
-  DASHCAM_STARTUP_ROW, ENABLE, PREFERENCE_FILE, read_preference, reset_for_ignition_off,
+  DASHCAM_STARTUP_ROW, ENABLE, PREFERENCE_FILE, PREFERENCE_LOCK, read_preference, reset_for_ignition_off,
   reset_if_configured, session_change_allowed, write_preference,
 )
 
@@ -109,7 +109,7 @@ class TestDashcamStartup(unittest.TestCase):
     checks = iter([True, False])
     self.assertFalse(write_preference(self.root, False, authorized=lambda: next(checks)))
     self.assertTrue(read_preference(self.root))
-    self.assertEqual(list(self.root.iterdir()), [self.root / PREFERENCE_FILE])
+    self.assertEqual(set(self.root.iterdir()), {self.root / PREFERENCE_FILE, self.root / PREFERENCE_LOCK})
     self.assertFalse(write_preference(self.root, False, authorized=lambda: False))
     self.assertTrue(read_preference(self.root))
 
@@ -132,7 +132,7 @@ class TestDashcamStartup(unittest.TestCase):
     with patch("openpilot.starpilot.drive_state.dashcam_startup.os.replace", side_effect=OSError("failed")):
       self.assertFalse(write_preference(self.root, False, authorized=lambda: True))
     self.assertTrue(read_preference(self.root))
-    self.assertEqual(list(self.root.iterdir()), [self.root / PREFERENCE_FILE])
+    self.assertEqual(set(self.root.iterdir()), {self.root / PREFERENCE_FILE, self.root / PREFERENCE_LOCK})
 
   def test_ui_identifier_is_not_native(self):
     with self.assertRaises(KeyError):

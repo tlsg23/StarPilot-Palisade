@@ -32,7 +32,7 @@ export const SETTINGS_SECTIONS = Object.freeze([
   { id: "visual", label: "Visual (Display & UI)", icon: "bi-eye", pages: ["display", "appearance", "ui_layout", "favorites", "pip"] },
   { id: "sounds", label: "Sounds & Alerts", icon: "bi-volume-up", pages: ["sounds"] },
   { id: "vehicle", label: "Vehicle", icon: "bi-car-front", pages: ["vehicle"] },
-  { id: "device", label: "Device & System", icon: "bi-hdd", pages: ["power", "data", "starport_options", "browser_preferences", "localization", "developer"] },
+  { id: "device", label: "Device & System", icon: "bi-hdd", pages: ["startup", "power", "data", "starport_options", "browser_preferences", "localization", "developer"] },
 ])
 
 // Crop numeric rows and the inline editor row are controlled from the dedicated
@@ -43,6 +43,7 @@ export const isPipCropRow = (row) => ["Visual camera crop editor", "Camera crop 
 
 const SECTION_LINKS = {
   device: [
+    { label: "Startup preferences", page: "startup", value: "Choose how each drive starts" },
     { label: "Power & Cooling", page: "power", value: "Adjust parked shutdown limits and supported fan cooling" },
     { label: "Data & Connections", page: "data", value: "Cloud services, remote access, mobile-data uploads and usage-statistics sharing" },
     { label: "StarPort", page: "starport_options", value: "Manage Android Auto connection options" },

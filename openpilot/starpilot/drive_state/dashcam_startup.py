@@ -1,5 +1,7 @@
 """Opt-in passive startup using StarPilot-owned storage, not a native Params key."""
 
+from dataclasses import dataclass
+import fcntl
 import os
 from pathlib import Path
 import stat
@@ -12,41 +14,80 @@ PREFERENCE_FILE = "dashcam-startup"
 DASHCAM_STARTUP_ROW = "dashcamStartupPreference"
 
 
-def read_preference(root: Path) -> bool:
-  """Missing is opt-out. An unreadable or malformed preference fails passive."""
+_ANY_SOURCE = object()
+PREFERENCE_LOCK = ".dashcam-startup.lock"
+
+
+@dataclass(frozen=True)
+class SavedDashcamPreference:
+  source: bytes | None = None
+  readable: bool = True
+
+  @property
+  def valid(self) -> bool:
+    return self.readable and self.source in (None, b"0\n", b"1\n")
+
+  @property
+  def enabled(self) -> bool:
+    # An unreadable or malformed existing preference fails passive.
+    return not self.valid or self.source == b"1\n"
+
+
+def read_preference_state(root: Path) -> SavedDashcamPreference:
+  """Return the bounded saved source for an authenticated compare-and-save."""
   try:
     fd = os.open(root / PREFERENCE_FILE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
   except FileNotFoundError:
-    return False
+    return SavedDashcamPreference()
   except OSError:
-    return True
+    return SavedDashcamPreference(readable=False)
   try:
     info = os.fstat(fd)
     if not stat.S_ISREG(info.st_mode):
-      return True
-    return os.read(fd, 3) != b"0\n"
+      return SavedDashcamPreference(readable=False)
+    return SavedDashcamPreference(os.read(fd, 3))
   except OSError:
-    return True
+    return SavedDashcamPreference(readable=False)
   finally:
     os.close(fd)
 
 
-def write_preference(root: Path, desired: bool, *, authorized) -> bool:
-  """Persist a preference only after the current parked-state guard succeeds."""
-  if not authorized():
+def read_preference(root: Path) -> bool:
+  """Missing is opt-out. An unreadable or malformed preference fails passive."""
+  return read_preference_state(root).enabled
+
+
+def write_preference(root: Path, desired: bool, *, authorized, expected=_ANY_SOURCE) -> bool:
+  """Serialize native/phone writers; compare the displayed source before replacing it."""
+  if type(desired) is not bool or not authorized():
     return False
   staged = None
+  lock_fd = None
+
+  def source_matches():
+    if expected is _ANY_SOURCE:
+      return True
+    saved = read_preference_state(root)
+    return saved.valid and saved.source == expected
+
   try:
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = root.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+      return False
+    lock_fd = os.open(root / PREFERENCE_LOCK, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    info = os.fstat(lock_fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+      return False
+    fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if not source_matches():
       return False
     with tempfile.NamedTemporaryFile(dir=root, prefix=".dashcam-startup-", delete=False) as f:
       staged = Path(f.name)
       f.write(b"1\n" if desired else b"0\n")
       f.flush()
       os.fsync(f.fileno())
-    if not authorized():
+    if not source_matches() or not authorized():
       return False
     os.replace(staged, root / PREFERENCE_FILE)
     staged = None
@@ -59,6 +100,8 @@ def write_preference(root: Path, desired: bool, *, authorized) -> bool:
         staged.unlink(missing_ok=True)
       except OSError:
         pass
+    if lock_fd is not None:
+      os.close(lock_fd)
 
 
 def reset_if_configured(params, root: Path) -> bool:
