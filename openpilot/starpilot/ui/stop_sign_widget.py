@@ -55,7 +55,7 @@ def render_stop_sign(fonts, state) -> None:
   bounds = stop_sign_bounds(fonts.profile, state)
   if bounds is None:
     return
-  # Never obscure an existing vision STOP with a factory yield/caution.
+  # Never obscure an existing vision STOP with a lower-priority factory warning.
   if factory_sign is TrafficSign.STOP or not vision_stop:
     draw_factory_sign(fonts, bounds[0], bounds[1], factory_sign, scale=bounds[3])
   else:
@@ -104,5 +104,19 @@ def draw_factory_sign(fonts, x: float, y: float, sign: TrafficSign, *, scale: fl
     draw_text(fonts, text, FontRole.BOLD, font_size, x + 50 * scale - (left + right) / 2,
               y + yy * scale - (top + bottom) / 2, ink)
 
-  centered(label, size, label_y, color)
+  if sign in (TrafficSign.REVERSE_CURVE_RIGHT, TrafficSign.REVERSE_CURVE_LEFT):
+    # A mirrored reverse-curve symbol inside the existing amber diamond.
+    # Coordinates fit the same 100x100 reservation, including the DASH label.
+    right = sign is TrafficSign.REVERSE_CURVE_RIGHT
+
+    def curve_point(px, py):
+      return rl.Vector2(x + (px if right else 100 - px) * scale, y + py * scale)
+
+    shaft = ((36, 61), (36, 53), (41, 47), (57, 37), (64, 30), (64, 20))
+    for a, b in zip(shaft, shaft[1:]):
+      draw_line(fonts.profile, curve_point(*a), curve_point(*b), 5 * scale, yellow)
+    for head in ((55, 29), (73, 29)):
+      draw_line(fonts.profile, curve_point(*shaft[-1]), curve_point(*head), 5 * scale, yellow)
+  else:
+    centered(label, size, label_y, color)
   centered('DASH', 17, 90, white)
