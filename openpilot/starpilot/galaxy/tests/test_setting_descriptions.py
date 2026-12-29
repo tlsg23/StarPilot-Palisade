@@ -103,6 +103,7 @@ def test_actual_owner_projections_have_no_uncovered_setting(tmp_path):
   from openpilot.starpilot.ui.vasm_owner import VASMOwner
   from openpilot.starpilot.ui.sentry_owner import SentryOwner
   from openpilot.starpilot.galaxy.device_settings import DeviceSettingsOwner
+  from openpilot.starpilot.galaxy.startup_settings import StartupSettingsOwner
   from openpilot.starpilot.ui.presentation import Profile
   params = Params(str(tmp_path))
 
@@ -112,6 +113,7 @@ def test_actual_owner_projections_have_no_uncovered_setting(tmp_path):
         assert purpose(row), (page, row.key)
         assert _projection(row)['reason'].startswith(purpose(row))
 
+  check(StartupSettingsOwner(params, tmp_path / 'drive-state', lambda: True).snapshot().rows, 'startup')
   for page in ('starport_options', 'developer'):
     check(DeviceSettingsOwner(params, lambda: True).snapshot(page).rows, page)
 
@@ -120,7 +122,7 @@ def test_actual_owner_projections_have_no_uncovered_setting(tmp_path):
     cp = interfaces[candidate].get_non_essential_params(candidate)
     owner = FeatureSettingsOwner(params, lambda group: True, vehicle_fingerprint=lambda cp=cp: cp.carFingerprint,
                                  vehicle_params=lambda cp=cp: cp, show_cruise_intervals=True, galaxy=lambda: True)
-    for page in PAGES - {'appearance', 'display', 'sounds', 'pip', 'sentry', 'vasm'}:
+    for page in PAGES - {'appearance', 'display', 'sounds', 'pip', 'sentry', 'vasm', 'startup'}:
       state = owner.snapshot(page, parked=True, system_long=True, lateral_context=True, metric=False)
       check(state.rows, page)
   for profile in (Profile.COMPACT, Profile.LARGE):

@@ -275,6 +275,8 @@ class OnroadState:
   speed_display_offset_percent: float = 0.0
   horizon_layout: bool = False
   resume_kph: float | None = None
+  palisade_traffic_sign: int = 0
+  palisade_traffic_sign_observed_ns: int = 0
 
   @property
   def display_speed_mps(self) -> float | None:

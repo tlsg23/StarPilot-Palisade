@@ -44,7 +44,7 @@ from openpilot.cereal import log
 from openpilot.cereal.services import SERVICE_LIST
 from openpilot.tools.replay.display_clock import BOOT_TIME_SERVICES
 from opendbc.car.gm.values import bolt_pedal_in_drive_requires_low
-from opendbc.car.hyundai.palisade_dashboard import DashboardProfile, dashboard_profile
+from opendbc.car.hyundai.palisade_dashboard import DashboardProfile, TrafficSign, dashboard_profile
 from opendbc.car.subaru.values import CAR as SUBARU_CAR, FROGGER_ANGLE_SIBLINGS
 from opendbc.car.structs import car as car_schema
 from openpilot.starpilot.ui.device_state import DeviceRequest, DeviceState
@@ -178,6 +178,21 @@ def palisade_diagnostic_speed(cp, companion, *, stamp: int, car_stamp: int, now_
       dashboard_profile(cp) is DashboardProfile.DIAGNOSTIC):
     return value
   return None
+
+
+def palisade_traffic_sign(cp, companion, *, stamp: int, car_stamp: int, now_ns: int, drive_id: int) -> int:
+  """Fresh paired Palisade sign for the HUD only, independent of SLC settings."""
+  if cp is None or companion is None:
+    return 0
+  try:
+    sign = TrafficSign(companion.palisadeTrafficSign)
+    if (sign is not TrafficSign.NONE and 0 < drive_id < stamp == int(companion.sourceCarStateMonoTime) <= now_ns and
+        now_ns - stamp <= 200_000_000 and drive_id < car_stamp <= now_ns and abs(car_stamp - stamp) <= 20_000_000 and
+        dashboard_profile(cp) is not DashboardProfile.DISABLED):
+      return int(sign)
+  except (AttributeError, KeyError, TypeError, ValueError):
+    pass
+  return 0
 
 
 def display_aol_latch(sm: Any, now_ns: int, *, after_frame: int) -> bool:
@@ -911,6 +926,9 @@ class RuntimeSnapshotAdapter:
                            display_car.standstill and str(display_car.gearShifter) == 'drive' and
                            not display_car.steerFaultTemporary and not display_car.steerFaultPermanent and not display_car.accFaulted)
     drive_mode_source = display_message(sm, 'starpilotCarState', now_ns, after_frame=after) if started else None
+    factory_sign = (palisade_traffic_sign(cp, drive_mode_source, stamp=int(sm.logMonoTime['starpilotCarState']),
+                                          car_stamp=int(sm.logMonoTime['carState']), now_ns=now_ns, drive_id=drive_id)
+                    if display_car_valid and drive_mode_source is not None else 0)
     alert = self._drive_mode_notice.update(
       drive_mode_source, display_car, cp=cp, drive_frame=after,
       event_ns=int(sm.logMonoTime['starpilotCarState']) if drive_mode_source is not None else 0, now_ns=now_ns,
@@ -1033,6 +1051,8 @@ class RuntimeSnapshotAdapter:
       getattr(display_plan, 'modelMonoTime', None) <= display_force_stop.sourcePlanMonoTime ==
       sm.logMonoTime['longitudinalPlan'] == sm.logMonoTime['starpilotLongitudinalPlan'])
     onroad = OnroadState(weather_location=weather_location, developer_metrics=developer_metrics, stop_sign_observed_ns=stop_observed_ns,
+                         palisade_traffic_sign=factory_sign,
+                         palisade_traffic_sign_observed_ns=int(sm.logMonoTime['starpilotCarState']) if factory_sign else 0,
                          engaged=display_lat_active or display_long_active or longitudinal_overridden, camera_available=started,
                          speed_mps=raw_speed, cruise_kph=cruise, resume_kph=resume_kph, speed_limit=observation,
                          speed_display_offset_percent=self._customization_value.get("speedDisplayOffset", 0.),

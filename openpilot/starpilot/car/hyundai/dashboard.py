@@ -3,6 +3,7 @@ import time
 
 from opendbc.car.dashboard_speed_limit import Status
 from opendbc.car.hyundai.values import HyundaiFlags
+from opendbc.car.hyundai.palisade_dashboard import TrafficSign, fresh_traffic_sign
 from openpilot.cereal import messaging
 from openpilot.starpilot.car.mazda.dashboard import write_stop_sign
 
@@ -17,10 +18,32 @@ def capable(cp):
 
 def compose(cp, parsed, state, message, *, car_state_stamp):
   message = write_palisade_diagnostic(parsed, state, message, car_state_stamp=car_state_stamp)
+  message = write_palisade_traffic_sign(parsed, state, message, car_state_stamp=car_state_stamp)
   if not capable(cp):
     return message
   message = write_stop_sign(parsed, state, message, car_state_stamp=car_state_stamp)
   return write_drive_mode(parsed, state, message)
+
+
+def write_palisade_traffic_sign(parsed, state, message, *, car_state_stamp):
+  if not (getattr(parsed, 'palisade_dashboard_enabled', False) or
+          getattr(parsed, 'palisade_dashboard_diagnostic', None) is not None):
+    return message
+  if message is None:
+    message = messaging.new_message('starpilotCarState', valid=bool(state.canValid), logMonoTime=car_state_stamp)
+    message.starpilotCarState.sourceCarStateMonoTime = car_state_stamp
+  # The numeric school-zone limit continues through the qualified SLC source,
+  # including confirmation and arbitration. This companion is not authority.
+  sign = TrafficSign.NONE
+  if state.canValid and not state.canTimeout:
+    before = time.monotonic_ns()
+    boot = time.clock_gettime_ns(getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC))
+    after = time.monotonic_ns()
+    if 0 <= after - before <= 1_000_000:
+      sign = fresh_traffic_sign(getattr(parsed, 'palisade_traffic_sign', None),
+                                now_boot_ns=boot, now_mono_ns=before, car_state_stamp=car_state_stamp)
+  message.starpilotCarState.palisadeTrafficSign = int(sign)
+  return message
 
 
 def write_palisade_diagnostic(parsed, state, message, *, car_state_stamp):

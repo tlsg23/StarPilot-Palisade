@@ -125,3 +125,84 @@ def test_palisade_dashboard_discovery_scope():
                    camera(b"99211-S8600", subAddress=1)):
     assert profile(rejected) is DashboardProfile.DISABLED
   assert profile(candidate, camera(b"99211-S9160", prefix=b"ON  MFC  AT USA LHD ")) is DashboardProfile.DISABLED
+
+
+def test_palisade_traffic_sign_parser():
+  from opendbc.car.hyundai.palisade_dashboard import TrafficSign, read_traffic_sign, fresh_traffic_sign
+  cp = CANParser("hyundai_palisade_2023_generated", [("CLU11", 50), ("LKAS12", math.nan)], 1)
+  cp.message_states[0x53E].require_exact_size = True
+  car = SimpleNamespace(dashboard_limit=Tracker(), palisade_dashboard_enabled=True, palisade_dashboard_diagnostic=None)
+
+  def sample(tick, raw, *, speed=25, bus=1, length=8):
+    data = bytes([0, (tick % 16) << 4, 0, speed, 40, 3, 0, raw])[:length]
+    stamp = tick * 100_000_000
+    cp.update([(stamp, [(0x4F1, bytes([0, 0, 2, 0]), 1), (0x53E, data, bus)])])
+    CarState.update_palisade_dashboard_limit(car, cp)
+    return read_traffic_sign(cp)
+
+  for tick in range(1, 15):
+    sample(tick, 0)
+  for tick, raw, expected in ((15, 1, TrafficSign.CAUTION), (16, 8, TrafficSign.STOP),
+                              (17, 9, TrafficSign.YIELD), (18, 31, TrafficSign.NONE), (19, 0, TrafficSign.NONE)):
+    sign, stamp, expiry = sample(tick, raw)
+    assert sign is expected and 0 < stamp < expiry
+    # The school-zone numerical limit follows the original qualified
+    # dashboard tracker, regardless of the separate sign classification.
+    assert car.dashboard_limit.observation.status is Status.VALID
+    assert math.isclose(car.dashboard_limit.observation.speed_mps, 25 * 0.44704)
+  stop = sample(20, 8)
+  assert sample(21, 9, bus=2) == stop
+  assert sample(22, 9, length=7) == stop
+  assert fresh_traffic_sign(stop, now_boot_ns=2_100_000_000, now_mono_ns=2_100_000_000,
+                            car_state_stamp=2_100_000_000) is TrafficSign.STOP
+  assert fresh_traffic_sign(stop, now_boot_ns=2_300_000_000, now_mono_ns=2_300_000_000,
+                            car_state_stamp=2_300_000_000) is TrafficSign.NONE
+
+
+def test_palisade_traffic_sign_freshness():
+  from opendbc.car.hyundai.palisade_dashboard import TrafficSign, fresh_traffic_sign
+  observation = (TrafficSign.STOP, 2_000_000_000, 2_500_000_000)
+  def fresh(sample, *, boot=2_100_000_000, mono=1_100_000_000, car=1_100_000_000):
+    return fresh_traffic_sign(sample, now_boot_ns=boot, now_mono_ns=mono, car_state_stamp=car)
+  assert fresh(observation) is TrafficSign.STOP
+  assert fresh(None) is TrafficSign.NONE
+  assert fresh((8, observation[1], observation[2])) is TrafficSign.NONE
+  assert fresh(observation, boot=1_999_999_999) is TrafficSign.NONE
+  assert fresh(observation, boot=2_300_000_000) is TrafficSign.NONE
+  assert fresh((TrafficSign.STOP, 2_000_000_000, 2_050_000_000)) is TrafficSign.NONE
+  assert fresh(observation, car=999_999_999) is TrafficSign.NONE
+  assert fresh(observation, car=1_100_000_001) is TrafficSign.NONE
+
+
+def test_palisade_reverse_curve_codes_are_display_only():
+  from opendbc.car.hyundai.palisade_dashboard import TrafficSign, read_traffic_sign, fresh_traffic_sign
+  cp = CANParser("hyundai_palisade_2023_generated", [("CLU11", 50), ("LKAS12", math.nan)], 1)
+  cp.message_states[0x53E].require_exact_size = True
+  car = SimpleNamespace(dashboard_limit=Tracker(), palisade_dashboard_enabled=True, palisade_dashboard_diagnostic=None)
+
+  def sample(tick, raw, *, bus=1, length=8):
+    # Actual recorded byte 7 values 0x3C and 0x3D include the independent SLA bit.
+    # The unchanged speed-limit field is regulatory 55, not an advisory curve speed.
+    data = bytes([0, (tick % 16) << 4, 0, 55, 55, 3, 0, raw])[:length]
+    stamp = tick * 100_000_000
+    cp.update([(stamp, [(0x4F1, bytes([0, 0, 2, 0]), 1), (0x53E, data, bus)])])
+    CarState.update_palisade_dashboard_limit(car, cp)
+    return read_traffic_sign(cp)
+
+  for tick in range(1, 15):
+    sample(tick, 0)
+  known = {1: TrafficSign.CAUTION, 8: TrafficSign.STOP, 9: TrafficSign.YIELD,
+           28: TrafficSign.REVERSE_CURVE_RIGHT, 29: TrafficSign.REVERSE_CURVE_LEFT}
+  for tick, raw in enumerate(range(64), 15):
+    observation = sample(tick, raw)
+    assert observation[0] is known.get(raw & 31, TrafficSign.NONE)
+    assert car.dashboard_limit.observation.status is Status.VALID
+    assert math.isclose(car.dashboard_limit.observation.speed_mps, 55 * 0.44704)
+
+  curve = sample(79, 0x3C)
+  assert sample(80, 0x3D, bus=2) == curve
+  assert sample(81, 0x3D, length=7) == curve
+  assert fresh_traffic_sign(curve, now_boot_ns=8_000_000_000, now_mono_ns=8_000_000_000,
+                            car_state_stamp=8_000_000_000) is TrafficSign.REVERSE_CURVE_RIGHT
+  assert fresh_traffic_sign(curve, now_boot_ns=8_200_000_000, now_mono_ns=8_200_000_000,
+                            car_state_stamp=8_200_000_000) is TrafficSign.NONE

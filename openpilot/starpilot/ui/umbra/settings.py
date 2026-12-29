@@ -8,7 +8,7 @@ from openpilot.starpilot.ui.settings_state import COMPACT_MENU, SettingsAction, 
 from openpilot.system.ui.widgets.nav_widget import NavWidget
 
 GROUPS = {
-  'Settings': ('Driving', 'Device', 'Updates', 'Drive state'),
+  'Settings': ('Enable openpilot', 'Driving', 'Device', 'Updates', 'Drive state'),
   'Driving': ('Driving Controls', 'Driving Model', 'Vehicle', 'Preferences'),
   'Device': ('Connections', 'Galaxy', 'Visuals', 'System'),
   'System': ('Display', 'Privacy & units', 'Device tools', 'Developer'),
@@ -112,6 +112,17 @@ def install():
   def location(self):
     return getattr(self, 'folder', 'Settings'), getattr(self, 'page_index', 0)
 
+  def enable_control(self):
+    if not hasattr(self, '_umbra_manual_enable'):
+      from openpilot.starpilot.drive_state.dashcam_startup import ManualEnableControl
+      from openpilot.starpilot.drive_state.evidence import PhysicalSource
+      from openpilot.starpilot.storage import starpilot_storage_root
+
+      ui = self.session.adapter.ui_state
+      self._umbra_manual_enable = ManualEnableControl(ui, starpilot_storage_root() / "drive-state",
+                                                     PhysicalSource(ui.sm), self.session.confirmed_offroad)
+    return self._umbra_manual_enable
+
   def pages(name, state):
     return 1 if name == 'Connections' and state.paired else (len(GROUPS[name]) + 1) // 2
 
@@ -158,7 +169,9 @@ def install():
       if left >= 536 or left + width <= 0:
         continue
       source = SOURCE.get(n, n)
-      disabled = n == 'Drive state' and not state.destination(MENU[source][0]).available
+      enabled, can_change = getattr(self, '_umbra_enable_displayed', (False, False)) if n == 'Enable openpilot' else (False, True)
+      disabled = (n == 'Enable openpilot' and not can_change or
+                  n == 'Drive state' and not state.destination(MENU[source][0]).available)
       title = state.force_drive_label if n == 'Drive state' and not disabled else n
       press = getattr(self, 'umbra_press', None)
       held = (
@@ -170,7 +183,12 @@ def install():
       )
       card(rl.Rectangle(left, y + 8, width, 216), name in ("Device", "Connections", "System", "Visual groups", "Galaxy") or n == "Device", held)
       glyph = SECONDARY if name in ('Device', 'Connections', 'System', 'Visual groups', 'Galaxy') or n == 'Device' else ICON_PURPLE
-      if n == 'Driving Controls':
+      if n == 'Enable openpilot':
+        # Status describes the saved enable setting, not cruise engagement.
+        accent = SECONDARY if enabled and not disabled else MUTED
+        rl.draw_rectangle_rounded(rl.Rectangle(center - 33, y + 70, 66, 32), 1, 12, accent)
+        rl.draw_circle(int(center + (17 if enabled else -17)), y + 86, 12, INK if not disabled else CARD)
+      elif n == 'Driving Controls':
         # Three adjustable rails distinguish the controls from the model/lane icon.
         for j, stop in enumerate((18, 45, 28)):
           ax, ay = left + 97, y + 68 + 18 * j
@@ -219,8 +237,10 @@ def install():
         draw_label(n, center - 28, y + 59, 56, glyph)
       size, w = metrics(fonts, title)
       fonts.draw(title, FontRole.BOLD, size, round(center - w / 2), y + 132, INK)
-      if disabled:
+      if n == 'Enable openpilot' or disabled:
         note = 'Unavailable'
+        if n == 'Enable openpilot':
+          note = ('On' if enabled else 'Off') + (' (locked)' if disabled else '')
         cw = fonts.measure(note, FontRole.MEDIUM, 20).width
         fonts.draw(note, FontRole.MEDIUM, 20, round(center - cw / 2), y + 174, MUTED)
 
@@ -230,6 +250,7 @@ def install():
     self.displayed = state
     x, y = round(rect.x), round(rect.y)
     name, k = location(self)
+    self._umbra_enable_displayed = enable_control(self).snapshot(shortcut=True) if name == 'Settings' else (False, False)
     count = pages(name, state)
     if k >= count:
       k = self.page_index = count - 1
@@ -247,6 +268,7 @@ def install():
   def press(self, mouse_pos):
     state = self.session._settings_press_snapshot().settings
     self.umbra_press = None
+    self._umbra_enable_press = None
     if state != getattr(self, "displayed", state):
       return
     k = location(self)[1]
@@ -254,10 +276,16 @@ def install():
     self.drag_page = self.drag_anchor if self.drag_anchor != k else None
     self.motion = None
     self.umbra_press = (mouse_pos.x - self.rect.x, mouse_pos.y - self.rect.y, state)
+    if location(self) == ('Settings', 0):
+      current = enable_control(self).snapshot(shortcut=True)
+      if current == getattr(self, '_umbra_enable_displayed', None):
+        self._umbra_enable_press = current
 
   def release(self, mouse_pos):
     start = getattr(self, 'umbra_press', None)
+    enable_press = getattr(self, '_umbra_enable_press', None)
     self.umbra_press = None
+    self._umbra_enable_press = None
     if start is None or getattr(self, "motion", None) or self.is_dismissing:
       return
     x, y = mouse_pos.x - self.rect.x, mouse_pos.y - self.rect.y
@@ -282,6 +310,10 @@ def install():
       left = 8 + 264 * i
       if not (left <= x < left + width and left <= px < left + width and 8 <= y < 224 and 8 <= py < 224):
         continue
+      if n == 'Enable openpilot':
+        if enable_press is not None and enable_press[1]:
+          enable_control(self).request(not enable_press[0], shortcut=True, expected=enable_press)
+        return
       if n in visual_groups:
         owner = AppearanceCompact(self.session)
         owner.visual_group = n

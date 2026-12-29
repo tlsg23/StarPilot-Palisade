@@ -21,6 +21,8 @@ from openpilot.starpilot.galaxy.setting_descriptions import description
 from openpilot.starpilot.galaxy.settings_mode import read_mode, save_mode
 from openpilot.starpilot.galaxy.restart_needs import PendingRestarts, tracked as restart_tracked
 from openpilot.starpilot.galaxy.localization_settings import LocalizationSettingsOwner
+from openpilot.starpilot.galaxy.startup_settings import KEY as STARTUP_KEY, PAGE as STARTUP_PAGE, StartupSettingsOwner
+from openpilot.starpilot.storage import starpilot_storage_root
 from openpilot.starpilot.ui.controller_feature import SETUP_ACTION, SETUP_QUESTION
 from openpilot.starpilot.ui.vehicle_bool import VEHICLE_BOOL_KEYS, confirmation_question as vehicle_question
 from openpilot.starpilot.ui.conditional_feature import confirmation_question as conditional_question
@@ -44,7 +46,7 @@ from openpilot.starpilot.ui.sentry_owner import RESET as SENTRY_RESET, SentryOwn
 from openpilot.starpilot.ui.vasm_owner import ANNOTATION as VASM_ANNOTATION, RESET as VASM_RESET, VASMOwner, validated_annotation
 
 
-PAGES = frozenset(("hub", "developer", "localization", "starport_options", "vehicle", "vehicle/pedal", "vehicle/radar",
+PAGES = frozenset(("hub", "developer", "localization", STARTUP_PAGE, "starport_options", "vehicle", "vehicle/pedal", "vehicle/radar",
                    "slc", "lane", "lane_change", "profiles", "profiles/developer", "personalities",
                    "traffic", "aggressive", "standard", "relaxed",
                    "curve", "torque", "torque/developer", "tuning", "torque/bluepilot", "aol", "wheel", "appearance", "display",
@@ -156,7 +158,7 @@ def _onroad_preference(page: str, key: str) -> bool:
   # Regular saved choices are consumed by their runtime owners. Only explicit
   # multi-key reset/repair operations need the offroad transaction boundary;
   # their owners independently recheck that requirement at commit time.
-  return bool(page not in ("starport_options", "power") and key and key != SETUP_ACTION and key not in (
+  return bool(page not in ("starport_options", "power", STARTUP_PAGE) and key and key != SETUP_ACTION and key not in (
     VOACC_KEY, HOLD_KEY, DRIVER_MONITORING_RESET, CALIBRATION_RESET, "IsRhdDetected", "AlphaLongitudinalEnabled",
     "ToyotaDashDistanceSync", "reset_profiles", "curve_reset", "slc_reset",
     "conditional:reset",
@@ -336,6 +338,34 @@ class LiveContextSource:
           from openpilot.starpilot.drive_state.evidence import PhysicalSource
           self.physical = PhysicalSource(messages, mono=self.mono_clock, boot=self.boot_clock)
         return self.physical.allowed()
+      except (OSError, RuntimeError, AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+  def startup_preference_allowed(self) -> bool:
+    """Physical evidence only: a forced offroad pipeline is not proof of Park."""
+    with self.lock:
+      if self.closed:
+        return False
+      try:
+        self._messages()
+        messages = self.messages
+        if messages is None:
+          return False
+        if not self.borrowed_messages and not hasattr(messages, 'snapshot'):
+          messages.update(0)
+        if self.physical is None:
+          from openpilot.starpilot.drive_state.evidence import PhysicalSource
+          self.physical = PhysicalSource(messages, mono=self.mono_clock, boot=self.boot_clock)
+        if (self.physical.status(require_park=True, require_connected_harness=True)["allowed"] or
+            self.physical.status(require_ignition_off=True, require_connected_harness=True)["allowed"]):
+          return True
+        # This is only a saved startup preference, not permission to change
+        # the current enable state. Allow it on a verified disconnected bench.
+        offroad, readable = read_saved(self.params, "IsOffroad", 8)
+        if not readable or offroad != b"1" or not self.physical.status(require_bench=True)["allowed"]:
+          return False
+        offroad, readable = read_saved(self.params, "IsOffroad", 8)
+        return bool(readable and offroad == b"1")
       except (OSError, RuntimeError, AttributeError, KeyError, TypeError, ValueError):
         return False
 
@@ -530,6 +560,8 @@ def _projection(row: FeatureRow, default_level: SettingLevel = SettingLevel.SIMP
 
 def _question(row: FeatureRow, request: FeatureSettingsRequest) -> str:
   key = request.key
+  if key == STARTUP_KEY:
+    return f"Save Start in Dashcam Mode as {request.value}? The current openpilot enable setting will not change."
   if key in POWER_KEYS:
     return power_question(_power_request(request))
   if key == "LaneCenteringStrength":
@@ -615,12 +647,13 @@ def _question(row: FeatureRow, request: FeatureSettingsRequest) -> str:
 
 
 class SettingsGateway:
-  def __init__(self, params, context: ContextSource | None = None, *, clock=time.monotonic, starport=None, share_reads=False):
+  def __init__(self, params, context: ContextSource | None = None, *, clock=time.monotonic, starport=None, share_reads=False, startup_root=None):
     self.params = params
     self.share_reads = share_reads
     self.context = context if context is not None else LiveContextSource(params)
     self.clock = clock
     self.starport = starport
+    self.startup_root = startup_root
     self.lock = threading.Lock()
     self.views: dict[str, _View] = {}
     self._plain = threading.local()  # see plain_settings
@@ -785,6 +818,17 @@ class SettingsGateway:
       return session_valid() and (self.context.sample() if live else ctx).parked
     return LocalizationSettingsOwner(self.params, authorized, parked)
 
+  def _startup_owner(self, ctx: AuthorityContext, *, live: bool = False,
+                     session_valid: Callable[[], bool] = lambda: True) -> StartupSettingsOwner:
+    def authorized() -> bool:
+      if not session_valid():
+        return False
+      fresh = self.context.sample() if live else ctx
+      physical = getattr(self.context, "startup_preference_allowed", lambda: False)
+      return bool(fresh.parked and fresh.cp_raw == ctx.cp_raw and physical() and session_valid())
+    root = self.startup_root if self.startup_root is not None else starpilot_storage_root() / "drive-state"
+    return StartupSettingsOwner(self.params, root, authorized)
+
   def _state(self, page: str, ctx: AuthorityContext):
     return self._state_marks(page, ctx)[0]
 
@@ -792,7 +836,7 @@ class SettingsGateway:
     """The page, the rows Alpha Longitudinal blocks, the choices it removes, whether it is inactive, and the rows
     that need the Tesla CAN add-on cable. A row the cable blocks shows only the cable lock: fitting the cable comes
     first."""
-    if getattr(self._plain, "on", False):
+    if page == STARTUP_PAGE or getattr(self._plain, "on", False):
       return self._page_state(page, ctx), frozenset(), {}, False, frozenset()
     state, locked, choices, alpha_off = self._alpha_marks(page, ctx)
     cable = frozenset()
@@ -851,6 +895,8 @@ class SettingsGateway:
     return replace(state, rows=rows), locked, choices, True
 
   def _page_state(self, page: str, ctx: AuthorityContext):
+    if page == STARTUP_PAGE:
+      return self._startup_owner(ctx).snapshot()
     if page == "localization":
       return self._localization_owner(ctx).snapshot(include_temperature=True)
     if page == "starport_options":
@@ -891,6 +937,7 @@ class SettingsGateway:
       state = replace(state, title="Data & Connections")
     if page == "hub":
       state = replace(state, rows=state.rows + (
+        FeatureRow("", "Startup preferences", "Choose how each drive starts", page=STARTUP_PAGE, available=True),
         FeatureRow("", "Developer", "Advanced driving and display settings", page="developer", available=True),
       ))
     if page in ("torque", "torque/developer"):
@@ -1151,7 +1198,7 @@ class SettingsGateway:
     ctx = self._context(intent.page)
     if not session_valid() or not (ctx.parked or _onroad_preference(intent.page, intent.request.key)) or ctx.cp_raw != intent.cp_raw:
       raise SettingsChanged("Vehicle changed or this operation requires offroad mode")
-    if intent.reset_row is None and self.alpha_long_off(ctx):
+    if intent.page != STARTUP_PAGE and intent.reset_row is None and self.alpha_long_off(ctx):
       _, locked, choices, _, _ = self._state_marks(intent.page, ctx)
       key = intent.row_key
       if ((key in locked and key not in choices) or intent.request.value in choices.get(key, ()) or
@@ -1161,6 +1208,8 @@ class SettingsGateway:
       fresh_rows = self._state(intent.page, ctx).rows
       if intent.reset_row not in fresh_rows or row_default(intent.reset_row, allow_inactive=intent.recovery_default) != intent.request:
         raise SettingsChanged("Default or saved settings changed")
+    if intent.page == STARTUP_PAGE:
+      return self._startup_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)
     if intent.page == "pip":
       return self._pip_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)
     if intent.page == "developer" and intent.request.key in (VOACC_KEY, HOLD_KEY, DRIVER_MONITORING_RESET, CALIBRATION_RESET):

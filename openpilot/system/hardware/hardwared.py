@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 from openpilot.starpilot.drive_state.owner import DriveStateOwner
+from openpilot.starpilot.drive_state.dashcam_startup import BenchStartupReset, reset_for_ignition_off
 from openpilot.starpilot.drive_state.tesla_park import TeslaParkOffroad
 from openpilot.starpilot.drive_state.resolver import Mode, effective_onroad, should_start as resolve_start
 from openpilot.starpilot.storage import starpilot_storage_root
@@ -286,6 +287,7 @@ def hardware_thread(end_event, hw_queue, power_telemetry: PowerTelemetry) -> Non
   requested_mode = Mode.AUTO
   tesla_park = TeslaParkOffroad(params)
   physical_ignition_prev = None
+  bench_startup_reset = BenchStartupReset()
   requested_onroad_prev = None
   power_monitor = PowerMonitoring()
 
@@ -310,6 +312,9 @@ def hardware_thread(end_event, hw_queue, power_telemetry: PowerTelemetry) -> Non
     timing.mark("drive_mode")
     pandaStates = sm['pandaStates']
     peripheralState = sm['peripheralState']
+    if sm.updated['pandaStates']:
+      bench_startup_reset.observe(pipeline_started=started_ts is not None,
+                                  pandas=pandaStates, panda_valid=sm.valid['pandaStates'])
 
     # handle requests to cycle system started state
     if params.get_bool("OnroadCycleRequested"):
@@ -458,6 +463,16 @@ def hardware_thread(end_event, hw_queue, power_telemetry: PowerTelemetry) -> Non
     # Handle offroad/onroad transition
     timing.mark("engagement")
     should_start = resolve_start(drive_mode, onroad_conditions, startup_conditions, already_started=started_ts is not None)
+
+    # A local enable change on USB power must not bypass passive startup if
+    # the device is reconnected without losing power. Reset only a new drive.
+    bench_startup_reset.before_start(params, drive_state.root, pipeline_started=started_ts is not None, should_start=should_start)
+
+    # Reset before reporting a physical ignition-off transition to manager.
+    # A software-only cycle retains physical ignition and cannot clear the enable preference.
+    if sm.updated["pandaStates"]:
+      reset_for_ignition_off(params, drive_state.root, pipeline_started=should_start,
+                             pandas=pandaStates, panda_valid=sm.valid["pandaStates"])
 
     if should_start != should_start_prev or (count == 0):
       params.put_bool("IsEngaged", False, block=True)
@@ -617,3 +632,4 @@ def main():
 
 if __name__ == "__main__":
   main()
+

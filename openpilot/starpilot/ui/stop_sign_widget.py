@@ -1,7 +1,8 @@
-"""Ephemeral STOP display beside the existing speed sign on both profiles."""
+"""Ephemeral vision and factory sign display beside the speed sign on both profiles."""
 import math
 import time
 
+from opendbc.car.hyundai.palisade_dashboard import TrafficSign
 from openpilot.starpilot.speed_limits.vision.stop_observation import STOP_MAX_AGE_NS
 from openpilot.starpilot.ui.large_speed_geometry import LARGE_SIGN_SCALE, LIMIT_RECTS
 from openpilot.starpilot.ui.onroad_customization import offset, placement
@@ -41,12 +42,24 @@ def render_stop_sign(fonts, state) -> None:
       state.appearance.camera_view == CameraViewChoice.DRIVER):
     return
   now = state.observed_ns or time.monotonic_ns()
-  if not state.stop_sign_observed_ns > 0 or not 0 <= now - state.stop_sign_observed_ns < STOP_MAX_AGE_NS:
+  vision_stop = 0 < state.stop_sign_observed_ns <= now and now - state.stop_sign_observed_ns < STOP_MAX_AGE_NS
+  try:
+    factory_sign = TrafficSign(state.palisade_traffic_sign)
+  except (AttributeError, ValueError, TypeError):
+    factory_sign = TrafficSign.NONE
+  factory_stamp = getattr(state, 'palisade_traffic_sign_observed_ns', 0)
+  if not 0 < factory_stamp <= now or now - factory_stamp >= 200_000_000:
+    factory_sign = TrafficSign.NONE
+  if not vision_stop and factory_sign is TrafficSign.NONE:
     return
   bounds = stop_sign_bounds(fonts.profile, state)
   if bounds is None:
     return
-  draw_stop_sign(fonts, bounds[0], bounds[1], scale=bounds[3])
+  # Never obscure an existing vision STOP with a lower-priority factory warning.
+  if factory_sign is TrafficSign.STOP or not vision_stop:
+    draw_factory_sign(fonts, bounds[0], bounds[1], factory_sign, scale=bounds[3])
+  else:
+    draw_stop_sign(fonts, bounds[0], bounds[1], scale=bounds[3])
 
 
 def draw_stop_sign(fonts, x: float, y: float, *, scale: float = 1) -> None:
@@ -63,3 +76,47 @@ def draw_stop_sign(fonts, x: float, y: float, *, scale: float = 1) -> None:
   left, right = fonts.horizontal_ink('STOP', FontRole.BOLD, size)
   top, bottom = fonts.vertical_ink('STOP', FontRole.BOLD, size)
   draw_text(fonts, 'STOP', FontRole.BOLD, size, center.x - (left + right) / 2, center.y - (top + bottom) / 2, white)
+
+def draw_factory_sign(fonts, x: float, y: float, sign: TrafficSign, *, scale: float = 1) -> None:
+  """Use the existing reserved sign bounds; include source inside the bounds."""
+  if sign is TrafficSign.NONE:
+    return
+  red = rl.Color(240, 96, 87, 255)
+  yellow = rl.Color(245, 200, 75, 255)
+  white = rl.Color(244, 247, 245, 255)
+  if sign is TrafficSign.STOP:
+    points = ((27, 2), (73, 2), (93, 22), (93, 57), (73, 77), (27, 77), (7, 57), (7, 22))
+    label, color, size, label_y = 'STOP', red, 26, 40
+  elif sign is TrafficSign.YIELD:
+    points = ((5, 3), (95, 3), (50, 77))
+    label, color, size, label_y = 'YIELD', red, 18, 24
+  else:
+    points = ((50, 1), (96, 39), (50, 77), (4, 39))
+    label, color, size, label_y = 'CAUTION', yellow, 15, 39
+  vertices = [rl.Vector2(x + px * scale, y + py * scale) for px, py in points]
+  for i, point in enumerate(vertices):
+    draw_line(fonts.profile, point, vertices[(i + 1) % len(vertices)], 3 * scale, color)
+
+  def centered(text, size, yy, ink):
+    font_size = size * sign_text_scale(fonts.profile, scale)
+    left, right = fonts.horizontal_ink(text, FontRole.BOLD, font_size)
+    top, bottom = fonts.vertical_ink(text, FontRole.BOLD, font_size)
+    draw_text(fonts, text, FontRole.BOLD, font_size, x + 50 * scale - (left + right) / 2,
+              y + yy * scale - (top + bottom) / 2, ink)
+
+  if sign in (TrafficSign.REVERSE_CURVE_RIGHT, TrafficSign.REVERSE_CURVE_LEFT):
+    # A mirrored reverse-curve symbol inside the existing amber diamond.
+    # Coordinates fit the same 100x100 reservation, including the DASH label.
+    right = sign is TrafficSign.REVERSE_CURVE_RIGHT
+
+    def curve_point(px, py):
+      return rl.Vector2(x + (px if right else 100 - px) * scale, y + py * scale)
+
+    shaft = ((36, 61), (36, 53), (41, 47), (57, 37), (64, 30), (64, 20))
+    for a, b in zip(shaft, shaft[1:]):
+      draw_line(fonts.profile, curve_point(*a), curve_point(*b), 5 * scale, yellow)
+    for head in ((55, 29), (73, 29)):
+      draw_line(fonts.profile, curve_point(*shaft[-1]), curve_point(*head), 5 * scale, yellow)
+  else:
+    centered(label, size, label_y, color)
+  centered('DASH', 17, 90, white)

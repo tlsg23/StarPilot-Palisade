@@ -8,12 +8,16 @@ from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.layouts.settings.initial_cruise_speed import InitialCruiseSpeedControl
 from openpilot.starpilot.ui.slc_offset_feature import SlcOffsetOwner, native_parked
 from openpilot.starpilot.galaxy.localization_settings import LocalizationSettingsOwner
+from openpilot.starpilot.drive_state.dashcam_startup import DASHCAM_STARTUP_ROW, read_preference, session_change_allowed, write_preference
+from openpilot.starpilot.storage import starpilot_storage_root
+from openpilot.starpilot.drive_state.evidence import PhysicalSource
 from openpilot.starpilot.ui.feature_settings_state import FeatureSettingsRequest
 
 PERSONALITY_TO_INT = log.LongitudinalPersonality.schema.enumerants
 
 # Description constants
 DESCRIPTIONS = {
+  DASHCAM_STARTUP_ROW: tr_noop("Start in passive mode each ignition cycle or reboot. Enable openpilot manually in Park after the car starts."),
   "OpenpilotEnabledToggle": tr_noop(
     "Use the openpilot system for adaptive cruise control and lane keep driver assistance. " +
     "Your attention is required at all times to use this feature."
@@ -45,12 +49,20 @@ class TogglesLayout(Widget):
     self._is_release = self._params.get_bool("IsReleaseBranch")
 
     # param, title, desc, icon, needs_restart
+    self._dashcam_root = starpilot_storage_root() / "drive-state"
+    self._dashcam_vehicle = PhysicalSource(ui_state.sm)
     self._toggle_defs = {
       "OpenpilotEnabledToggle": (
         lambda: tr("Enable openpilot"),
         DESCRIPTIONS["OpenpilotEnabledToggle"],
         "chffr_wheel.png",
         True,
+      ),
+      DASHCAM_STARTUP_ROW: (
+        lambda: tr("Start in Dashcam Mode"),
+        DESCRIPTIONS[DASHCAM_STARTUP_ROW],
+        "chffr_wheel.png",
+        False,
       ),
       "DisengageOnAccelerator": (
         lambda: tr("Disengage on Accelerator Pedal"),
@@ -121,15 +133,17 @@ class TogglesLayout(Widget):
       toggle = toggle_item(
         title,
         desc,
-        self._params.get_bool(param),
+        self._setting_value(param),
         callback=lambda state, p=param: self._toggle_callback(state, p),
         icon=icon,
       )
 
-      try:
-        locked = self._params.get_bool(param + "Lock")
-      except UnknownKeyName:
-        locked = False
+      locked = False
+      if param != DASHCAM_STARTUP_ROW:
+        try:
+          locked = self._params.get_bool(param + "Lock")
+        except UnknownKeyName:
+          pass
       toggle.action_item.set_enabled(not locked)
 
       # Make description callable for live translation
@@ -175,13 +189,17 @@ class TogglesLayout(Widget):
     # TODO: make a param control list item so we don't need to manage internal state as much here
     # refresh toggles from params to mirror external changes
     for param in self._toggle_defs:
-      self._toggle_action(param).set_state(self._params.get_bool(param))
+      self._toggle_action(param).set_state(self._setting_value(param))
     self._metric_source = self._slc_offsets._raw("IsMetric")
 
     # these toggles need restart, block while engaged
     for toggle_def in self._toggle_defs:
       if self._toggle_defs[toggle_def][3] and toggle_def not in self._locked_toggles:
         self._toggles[toggle_def].action_item.set_enabled(not ui_state.engaged)
+    self._toggles["OpenpilotEnabledToggle"].action_item.set_enabled(
+      "OpenpilotEnabledToggle" not in self._locked_toggles and self._enable_change_allowed())
+    self._toggles[DASHCAM_STARTUP_ROW].action_item.set_enabled(
+      DASHCAM_STARTUP_ROW not in self._locked_toggles and self._dashcam_preference_allowed())
     row = self._localization.snapshot().rows[1]
     self._rhd_source = row.source
     self._toggles["IsRhdDetected"].action_item.set_enabled(row.available and "IsRhdDetected" not in self._locked_toggles)
@@ -194,14 +212,38 @@ class TogglesLayout(Widget):
     assert isinstance(action, ToggleAction)
     return action
 
+  def _setting_value(self, param: str) -> bool:
+    if param == DASHCAM_STARTUP_ROW:
+      return read_preference(self._dashcam_root)
+    return self._params.get_bool(param)
+
+  def _session_parked(self) -> bool:
+    return bool(ui_state.started and ui_state.ignition and not ui_state.engaged and
+                self._dashcam_vehicle.status(require_park=True)["allowed"])
+
+  def _enable_change_allowed(self) -> bool:
+    return session_change_allowed(preference=read_preference(self._dashcam_root),
+                                  engaged=ui_state.engaged, started=ui_state.started, ignition=ui_state.ignition,
+                                  parked=self._session_parked)
+
+  def _dashcam_preference_allowed(self) -> bool:
+    return not ui_state.engaged and (self._session_parked() or native_parked(ui_state))
+
   def _toggle_callback(self, state: bool, param: str):
+    if param == "OpenpilotEnabledToggle" and not self._enable_change_allowed():
+      self._update_toggles()
+      return False
+    if param == DASHCAM_STARTUP_ROW:
+      ok = write_preference(self._dashcam_root, state, authorized=self._dashcam_preference_allowed)
+      self._update_toggles()
+      return ok
     if param == "IsRhdDetected":
       ok = self._localization.apply(FeatureSettingsRequest(param, self._rhd_source, "On" if state else "Off"))
       self._update_toggles()
       return ok
     if param == "IsMetric":
       ok = self._slc_offsets.change_units(state, self._metric_source)
-      self._toggle_action(param).set_state(self._params.get_bool(param))
+      self._toggle_action(param).set_state(self._setting_value(param))
       self._metric_source = self._slc_offsets._raw("IsMetric")
       self._update_toggles()
       return ok
@@ -218,7 +260,7 @@ class TogglesLayout(Widget):
     self._update_toggles()
     if not self._toggles[param].action_item.enabled:
       return False
-    if self._params.get_bool(param) != desired or param == "IsMetric" and self._metric_source not in (b"0", b"1"):
+    if self._setting_value(param) != desired or param == "IsMetric" and self._metric_source not in (b"0", b"1"):
       return bool(self._toggle_callback(desired, param))
     return True
 
@@ -235,3 +277,4 @@ class TogglesLayout(Widget):
   def _set_longitudinal_personality(self, button_index: int):
     self._params.put("LongitudinalPersonality", button_index, block=True)
     self._long_personality_setting.action_item.set_selected_button(button_index)
+
