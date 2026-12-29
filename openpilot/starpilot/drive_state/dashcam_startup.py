@@ -121,6 +121,28 @@ def reset_for_ignition_off(params, root: Path, *, pipeline_started: bool, pandas
   return reset_if_configured(params, root)
 
 
+class BenchStartupReset:
+  """Keep the passive-start policy on a new drive even if USB power is uninterrupted."""
+
+  def __init__(self):
+    self.pending = False
+
+  def observe(self, *, pipeline_started: bool, pandas, panda_valid: bool) -> None:
+    # A fresh, positive bench report can authorize a native settings change.
+    # Keep the latch through missing data and subsequent connection reports.
+    if not pipeline_started and panda_valid:
+      from openpilot.starpilot.drive_state.evidence import disconnected_passive_pandas
+      if disconnected_passive_pandas(pandas):
+        self.pending = True
+
+  def before_start(self, params, root: Path, *, pipeline_started: bool, should_start: bool) -> bool:
+    if not self.pending or pipeline_started or not should_start:
+      return False
+    reset = reset_if_configured(params, root)
+    self.pending = False
+    return reset
+
+
 def session_change_allowed(*, preference: bool, engaged: bool, started: bool, ignition: bool, parked) -> bool:
   """Mode switches for opted-in drivers require confirmed Park during this ignition."""
   if engaged:
@@ -142,30 +164,44 @@ class ManualEnableControl:
     return bool(ui.started and ui.ignition and not ui.engaged and
                 self.vehicle.status(require_park=True)["allowed"])
 
-  def available(self, *, shortcut=False) -> bool:
+  def _change_mode(self, *, shortcut=False) -> str | None:
     ui = self.ui
     if getattr(ui, "projection_read_only", False) or getattr(ui, "replay_clock", None) is not None:
-      return False
-    if ui.params.get_bool("OnroadCycleRequested"):
-      return False
+      return None
+    if ui.engaged or ui.params.get_bool("OnroadCycleRequested"):
+      return None
+    # Only the local touchscreen may change the native enable preference.
+    # A verified bench has no vehicle gear signal and no running drive services.
+    if (not ui.started and not ui.ignition and self.confirmed_offroad() and
+        self.vehicle.status(require_bench=True)["allowed"]):
+      return "bench"
     preference = read_preference(self.root)
     if not session_change_allowed(preference=preference, engaged=ui.engaged, started=ui.started,
                                   ignition=ui.ignition, parked=self.parked):
-      return False
+      return None
     # The prominent shortcut is never a moving-vehicle mode switch, even
     # when automatic passive startup has not been selected.
-    return (not shortcut or preference or self.parked() or
-            (not ui.started and not ui.ignition and self.confirmed_offroad()))
+    if (not shortcut or preference or self.parked() or
+        (not ui.started and not ui.ignition and self.confirmed_offroad())):
+      return "session"
+    return None
+
+  def available(self, *, shortcut=False) -> bool:
+    return self._change_mode(shortcut=shortcut) is not None
 
   def snapshot(self, *, shortcut=False) -> tuple[bool, bool]:
     return bool(self.ui.params.get_bool(ENABLE)), self.available(shortcut=shortcut)
 
   def request(self, desired: bool, *, shortcut=False, expected=None) -> bool:
-    current = self.snapshot(shortcut=shortcut)
+    mode = self._change_mode(shortcut=shortcut)
+    current = (bool(self.ui.params.get_bool(ENABLE)), mode is not None)
     if not current[1] or expected is not None and current != expected:
       return False
     if current[0] == desired:
       return True
     self.ui.params.put_bool(ENABLE, desired, block=True)
-    self.ui.params.put_bool("OnroadCycleRequested", True, block=True)
+    # On a disconnected bench there is no drive pipeline to cycle. Actual
+    # driving still follows the normal manager and Panda safety checks.
+    if mode != "bench":
+      self.ui.params.put_bool("OnroadCycleRequested", True, block=True)
     return True

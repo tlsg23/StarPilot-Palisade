@@ -62,7 +62,7 @@ class TogglesLayoutMici(PagedActions):
     self._enable_openpilot = BigToggle("enable openpilot", initial_state=ui_state.params.get_bool("OpenpilotEnabledToggle"),
                                        toggle_callback=self._on_enable_openpilot,
                                        description="Enable to use openpilot driver assistance. Disable to use your car's stock driver assistance. "
-                                                   "With start in dashcam mode enabled, select this while in Park each drive.")
+                                                   "Change the saved setting while disconnected, or select this in Park each drive when start in dashcam mode is enabled.")
     self._dashcam_startup = BigToggle("start in dashcam mode", initial_state=read_preference(self._dashcam_root),
                                       toggle_callback=self._on_dashcam_startup,
                                       description="Start with stock driver assistance after each ignition cycle or reboot. "
@@ -96,7 +96,7 @@ class TogglesLayoutMici(PagedActions):
       ("OpenpilotEnabledToggle", self._enable_openpilot),
     )
 
-    self._enable_openpilot.disabled_reason = lambda: ("Start the car and shift to Park before changing this drive's mode."
+    self._enable_openpilot.disabled_reason = lambda: ("Shift to Park, or confirm the device is disconnected from the vehicle."
                                                        if read_preference(self._dashcam_root) else
                                                        "Disengage before changing this setting.")
     self._enable_openpilot.set_enabled(self._enable_change_allowed)

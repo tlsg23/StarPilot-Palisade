@@ -18,8 +18,8 @@ class TestEnableShortcut(unittest.TestCase):
     self.root = Path(self.enterContext(tempfile.TemporaryDirectory())) / "drive-state"
     self.params = NativeParams()
     self.params.values[ENABLE] = False
-    self.ui = NS(params=self.params, started=True, ignition=True, engaged=False, parked=True)
-    self.vehicle = NS(status=lambda **kwargs: {"allowed": self.ui.parked})
+    self.ui = NS(params=self.params, started=True, ignition=True, engaged=False, parked=True, bench=False)
+    self.vehicle = NS(status=lambda **kwargs: {"allowed": self.ui.bench if kwargs.get("require_bench") else self.ui.parked})
     self.owner = ManualEnableControl(self.ui, self.root, self.vehicle, lambda: not self.ui.ignition and self.ui.parked)
 
     path = Path(__file__).resolve().parents[3] / "starpilot/ui/umbra/settings.py"
@@ -91,7 +91,7 @@ class TestEnableShortcut(unittest.TestCase):
       self.tap()
       self.assertEqual(self.params.writes, [])
 
-  def test_opted_in_ignition_required(self):
+  def test_opted_in_connected_ignition_required(self):
     self.assertTrue(write_preference(self.root, True, authorized=lambda: True))
     self.ui.started = self.ui.ignition = False
     self.tap()
@@ -99,6 +99,42 @@ class TestEnableShortcut(unittest.TestCase):
     self.ui.started = self.ui.ignition = True
     self.tap()
     self.assertEqual(self.params.writes, [(ENABLE, True), ("OnroadCycleRequested", True)])
+
+  def test_verified_bench_toggle_without_pipeline_cycle(self):
+    self.assertTrue(write_preference(self.root, True, authorized=lambda: True))
+    self.ui.started = self.ui.ignition = False
+    self.ui.bench = True
+    self.render()
+    self.assertIn("Off", [c.args[0] for c in self.fonts.draw.call_args_list])
+    self.tap()
+    self.assertEqual(self.params.writes, [(ENABLE, True)])
+    self.tap()
+    self.assertEqual(self.params.writes, [(ENABLE, True), (ENABLE, False)])
+    self.assertFalse(self.params.values["OnroadCycleRequested"])
+
+  def test_bench_authority_loss_between_press_and_release(self):
+    self.assertTrue(write_preference(self.root, True, authorized=lambda: True))
+    self.ui.started = self.ui.ignition = False
+    self.ui.bench = True
+    self.render()
+    self.press()
+    self.ui.bench = False
+    self.release()
+    self.assertEqual(self.params.writes, [])
+    self.ui.bench = True
+    self.ui.parked = False  # Manager/device offroad confirmation is missing.
+    self.tap()
+    self.assertEqual(self.params.writes, [])
+
+  def test_bench_not_available_while_started_ignition_or_engaged(self):
+    self.assertTrue(write_preference(self.root, True, authorized=lambda: True))
+    self.ui.bench = True
+    # The simulated Park check is false; none of these may use bench authority.
+    self.ui.parked = False
+    for started, ignition, engaged in ((True, False, False), (False, True, False), (False, False, True)):
+      self.ui.started, self.ui.ignition, self.ui.engaged = started, ignition, engaged
+      self.tap()
+      self.assertEqual(self.params.writes, [])
 
   def test_replay_projection_and_pending_restart_block(self):
     for field, value in (("replay_clock", object()), ("projection_read_only", True)):

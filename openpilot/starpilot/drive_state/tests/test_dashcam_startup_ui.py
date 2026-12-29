@@ -90,13 +90,13 @@ class TestDashcamSettings(unittest.TestCase):
   def make_page(self, compact):
     self.params = NativeParams()
     self.ui = NS(params=self.params, CP=None, engaged=False, started=False, ignition=False,
-                 has_longitudinal_control=False, parked=True, sm=NS(updated={"selfdriveState": False}),
+                 has_longitudinal_control=False, parked=True, bench=False, sm=NS(updated={"selfdriveState": False}),
                  add_engaged_transition_callback=lambda cb: None, update_params=lambda: None)
     self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
     namespace = dict(
       Widget=Page, PagedActions=Page, Params=lambda: self.params, UnknownKeyName=UnknownKeyName,
       ui_state=self.ui, live_params=lambda params: params, tr=lambda s: s, tr_noop=lambda s: s,
-      PhysicalSource=lambda sm: NS(status=lambda **kwargs: {"allowed": self.ui.parked}),
+      PhysicalSource=lambda sm: NS(status=lambda **kwargs: {"allowed": self.ui.bench if kwargs.get("require_bench") else self.ui.parked}),
       starpilot_storage_root=lambda: self.root, DASHCAM_STARTUP_ROW=DASHCAM_STARTUP_ROW,
       read_preference=read_preference, write_preference=write_preference, session_change_allowed=session_change_allowed,
       ManualEnableControl=ManualEnableControl,
@@ -163,6 +163,24 @@ class TestDashcamSettings(unittest.TestCase):
 
   def test_comma4_constructor_and_callbacks(self):
     self.exercise(True)
+
+  def test_comma4_preferences_bench_change_is_local_and_does_not_cycle(self):
+    page = self.make_page(True)
+    page._on_dashcam_startup(True)
+    self.params.values[ENABLE] = False
+    self.assertFalse(page._enable_change_allowed())
+    self.ui.bench = True
+    self.assertTrue(page._enable_change_allowed())
+    page._on_enable_openpilot(True)
+    self.assertEqual(self.params.writes, [(ENABLE, True)])
+    self.assertTrue(page._enable_openpilot.checked)
+    self.ui.bench = False
+    page._on_enable_openpilot(False)
+    self.assertTrue(page._enable_openpilot.checked)
+    self.assertEqual(self.params.writes, [(ENABLE, True)])
+    self.ui.bench = True
+    page._on_enable_openpilot(False)
+    self.assertEqual(self.params.writes, [(ENABLE, True), (ENABLE, False)])
 
   def test_legacy_constructor_and_callbacks(self):
     self.exercise(False)

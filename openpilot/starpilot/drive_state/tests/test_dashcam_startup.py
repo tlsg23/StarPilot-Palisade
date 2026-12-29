@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from openpilot.starpilot.drive_state.dashcam_startup import (
-  DASHCAM_STARTUP_ROW, ENABLE, PREFERENCE_FILE, PREFERENCE_LOCK, read_preference, reset_for_ignition_off,
+  BenchStartupReset, DASHCAM_STARTUP_ROW, ENABLE, PREFERENCE_FILE, PREFERENCE_LOCK, read_preference, reset_for_ignition_off,
   reset_if_configured, session_change_allowed, write_preference,
 )
 
@@ -27,7 +27,8 @@ class StrictParams:
 
 
 def panda(*, ignition_line=False, ignition_can=False, kind="mici", harness="normal"):
-  return SimpleNamespace(pandaType=kind, harnessStatus=harness, ignitionLine=ignition_line, ignitionCan=ignition_can)
+  return SimpleNamespace(pandaType=kind, harnessStatus=harness, ignitionLine=ignition_line, ignitionCan=ignition_can,
+                         controlsAllowed=False, safetyModel="noOutput")
 
 
 class TestDashcamStartup(unittest.TestCase):
@@ -82,6 +83,48 @@ class TestDashcamStartup(unittest.TestCase):
     self.assertTrue(reset_for_ignition_off(params, self.root, pipeline_started=False, pandas=[panda()], panda_valid=True))
     self.assertFalse(params.get_bool(ENABLE))
     self.assertFalse(reset_for_ignition_off(params, self.root, pipeline_started=False, pandas=[panda()], panda_valid=True))
+
+  def test_bench_reconnection_keeps_opted_in_start_passive(self):
+    self.save(True)
+    params = StrictParams(enabled=False)
+    reset = BenchStartupReset()
+    reset.observe(pipeline_started=False, pandas=[panda(harness="notConnected")], panda_valid=True)
+    self.assertTrue(reset.pending)
+    params.put_bool(ENABLE, True, block=True)  # Local bench enable.
+    self.assertFalse(reset.before_start(params, self.root, pipeline_started=False, should_start=False))
+    self.assertTrue(params.get_bool(ENABLE))
+    # Hot plug directly into an ignition-on vehicle without a power loss or
+    # a connected ignition-off report, including a transient invalid message.
+    reset.observe(pipeline_started=False, pandas=[], panda_valid=False)
+    reset.observe(pipeline_started=False, pandas=[panda(ignition_line=True)], panda_valid=True)
+    self.assertTrue(reset.before_start(params, self.root, pipeline_started=False, should_start=True))
+    self.assertFalse(params.get_bool(ENABLE))
+    self.assertFalse(reset.pending)
+    # A later manual Park enable followed by its normal cycle is not reset.
+    params.put_bool(ENABLE, True, block=True)
+    self.assertFalse(reset.before_start(params, self.root, pipeline_started=False, should_start=True))
+    self.assertTrue(params.get_bool(ENABLE))
+
+  def test_bench_opt_out_preserves_enable_and_invalid_reports_do_not_latch(self):
+    params = StrictParams()
+    reset = BenchStartupReset()
+    self.save(True)
+    for started, valid, pandas in ((False, False, [panda(harness="notConnected")]),
+                                    (False, True, []),
+                                    (True, True, [panda(harness="notConnected")]),
+                                    (False, True, [panda(harness="normal")]),
+                                    (False, True, [panda(harness="notConnected", ignition_line=True)])):
+      reset.observe(pipeline_started=started, pandas=pandas, panda_valid=valid)
+      self.assertFalse(reset.pending)
+    self.save(False)
+    reset.observe(pipeline_started=False, pandas=[panda(harness="notConnected")], panda_valid=True)
+    self.assertTrue(reset.pending)
+    self.assertFalse(reset.before_start(params, self.root, pipeline_started=True, should_start=True))
+    self.assertTrue(reset.pending)
+    self.assertFalse(reset.before_start(params, self.root, pipeline_started=False, should_start=True))
+    self.assertFalse(reset.pending)
+    self.assertTrue(params.get_bool(ENABLE))
+    self.assertEqual(params.writes, [])
 
   def test_opt_out_preserves_enable_preference(self):
     self.save(False)
