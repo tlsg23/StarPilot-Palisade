@@ -7,7 +7,7 @@ from openpilot.selfdrive.ui.ui_state import ui_state, live_params
 from openpilot.selfdrive.ui.mici.layouts.settings.initial_cruise_speed import InitialCruiseSpeedButton
 from openpilot.starpilot.ui.slc_offset_feature import SlcOffsetOwner, native_parked
 from openpilot.starpilot.galaxy.localization_settings import LocalizationSettingsOwner
-from openpilot.starpilot.drive_state.dashcam_startup import read_preference, session_change_allowed, write_preference
+from openpilot.starpilot.drive_state.dashcam_startup import ManualEnableControl, read_preference, write_preference
 from openpilot.starpilot.storage import starpilot_storage_root
 from openpilot.starpilot.drive_state.evidence import PhysicalSource
 from openpilot.starpilot.ui.feature_settings_state import FeatureSettingsRequest
@@ -24,6 +24,7 @@ class TogglesLayoutMici(PagedActions):
     super().__init__()
     self._dashcam_root = starpilot_storage_root() / "drive-state"
     self._dashcam_vehicle = PhysicalSource(ui_state.sm)
+    self._manual_enable = ManualEnableControl(ui_state, self._dashcam_root, self._dashcam_vehicle, lambda: native_parked(ui_state))
     self._slc_offsets = SlcOffsetOwner(ui_state.params, lambda: native_parked(ui_state), lambda: ui_state.CP)
     self._metric_source = self._slc_offsets._raw("IsMetric")
     self._localization = LocalizationSettingsOwner(ui_state.params, lambda: True, lambda: native_parked(ui_state))
@@ -156,22 +157,16 @@ class TogglesLayoutMici(PagedActions):
     self._rhd_source = self._slc_offsets._raw("IsRhdDetected")
 
   def _session_parked(self) -> bool:
-    return bool(ui_state.started and ui_state.ignition and not ui_state.engaged and
-                self._dashcam_vehicle.status(require_park=True)["allowed"])
+    return self._manual_enable.parked()
 
   def _enable_change_allowed(self) -> bool:
-    return session_change_allowed(preference=read_preference(self._dashcam_root),
-                                  engaged=ui_state.engaged, started=ui_state.started, ignition=ui_state.ignition,
-                                  parked=self._session_parked)
+    return self._manual_enable.available()
 
   def _dashcam_preference_allowed(self) -> bool:
     return not ui_state.engaged and (self._session_parked() or native_parked(ui_state))
 
   def _on_enable_openpilot(self, desired: bool) -> None:
-    if self._enable_change_allowed():
-      params = live_params(ui_state.params)
-      params.put_bool("OpenpilotEnabledToggle", desired, block=True)
-      params.put_bool("OnroadCycleRequested", True, block=True)
+    self._manual_enable.request(desired)
     self._enable_openpilot.set_checked(ui_state.params.get_bool("OpenpilotEnabledToggle"))
 
   def _on_dashcam_startup(self, desired: bool) -> None:
@@ -201,4 +196,3 @@ class TogglesLayoutMici(PagedActions):
     if ui_state.CP is None or not ui_state.has_longitudinal_control:
       return False
     return self._personality_toggle.request_index(index, block=True)
-

@@ -85,3 +85,44 @@ def session_change_allowed(*, preference: bool, engaged: bool, started: bool, ig
   if not preference:
     return True
   return bool(started and ignition and parked())
+
+
+class ManualEnableControl:
+  """One guarded enable control for the compact Preferences and Settings shortcut."""
+
+  def __init__(self, ui, root: Path, vehicle, confirmed_offroad):
+    self.ui, self.root, self.vehicle = ui, root, vehicle
+    self.confirmed_offroad = confirmed_offroad
+
+  def parked(self) -> bool:
+    ui = self.ui
+    return bool(ui.started and ui.ignition and not ui.engaged and
+                self.vehicle.status(require_park=True)["allowed"])
+
+  def available(self, *, shortcut=False) -> bool:
+    ui = self.ui
+    if getattr(ui, "projection_read_only", False) or getattr(ui, "replay_clock", None) is not None:
+      return False
+    if ui.params.get_bool("OnroadCycleRequested"):
+      return False
+    preference = read_preference(self.root)
+    if not session_change_allowed(preference=preference, engaged=ui.engaged, started=ui.started,
+                                  ignition=ui.ignition, parked=self.parked):
+      return False
+    # The prominent shortcut is never a moving-vehicle mode switch, even
+    # when automatic passive startup has not been selected.
+    return (not shortcut or preference or self.parked() or
+            (not ui.started and not ui.ignition and self.confirmed_offroad()))
+
+  def snapshot(self, *, shortcut=False) -> tuple[bool, bool]:
+    return bool(self.ui.params.get_bool(ENABLE)), self.available(shortcut=shortcut)
+
+  def request(self, desired: bool, *, shortcut=False, expected=None) -> bool:
+    current = self.snapshot(shortcut=shortcut)
+    if not current[1] or expected is not None and current != expected:
+      return False
+    if current[0] == desired:
+      return True
+    self.ui.params.put_bool(ENABLE, desired, block=True)
+    self.ui.params.put_bool("OnroadCycleRequested", True, block=True)
+    return True

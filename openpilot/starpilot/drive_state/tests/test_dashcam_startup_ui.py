@@ -7,7 +7,7 @@ from types import SimpleNamespace as NS
 import unittest
 
 from openpilot.starpilot.drive_state.dashcam_startup import (
-  DASHCAM_STARTUP_ROW, ENABLE, read_preference, session_change_allowed, write_preference,
+  DASHCAM_STARTUP_ROW, ENABLE, ManualEnableControl, read_preference, session_change_allowed, write_preference,
 )
 
 
@@ -99,6 +99,7 @@ class TestDashcamSettings(unittest.TestCase):
       PhysicalSource=lambda sm: NS(status=lambda **kwargs: {"allowed": self.ui.parked}),
       starpilot_storage_root=lambda: self.root, DASHCAM_STARTUP_ROW=DASHCAM_STARTUP_ROW,
       read_preference=read_preference, write_preference=write_preference, session_change_allowed=session_change_allowed,
+      ManualEnableControl=ManualEnableControl,
       native_parked=lambda ui: not ui.ignition and ui.parked,
       SlcOffsetOwner=lambda *args: NS(_raw=lambda key: b"0"),
       LocalizationSettingsOwner=lambda *args: NS(snapshot=lambda: NS(rows=[None, NS(source=b"0", available=True, reason="")])),
