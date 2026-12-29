@@ -353,7 +353,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"DriveStateRequest", {CLEAR_ON_MANAGER_START | DONT_LOG, JSON}},
     {"OnroadCycleRequested", {CLEAR_ON_MANAGER_START, BOOL}},
     {"OpenpilotEnabledToggle", {PERSISTENT, BOOL, "1"}},
-    {"StartInDashcamMode", {PERSISTENT, BOOL, "0"}},
     {"PandaHeartbeatLost", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},
     {"PairingEmail", {PERSISTENT, STRING}},
     {"ConnectProvider", {PERSISTENT, STRING, "comma"}},

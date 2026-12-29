@@ -10,7 +10,6 @@ import sys
 import threading
 import time
 from openpilot.starpilot.drive_state.owner import DriveStateOwner
-from openpilot.starpilot.drive_state.dashcam_startup import reset_for_ignition_off
 from openpilot.starpilot.drive_state.tesla_park import TeslaParkOffroad
 from openpilot.starpilot.drive_state.resolver import Mode, effective_onroad, should_start as resolve_start
 from openpilot.starpilot.storage import starpilot_storage_root
@@ -459,12 +458,6 @@ def hardware_thread(end_event, hw_queue, power_telemetry: PowerTelemetry) -> Non
     # Handle offroad/onroad transition
     timing.mark("engagement")
     should_start = resolve_start(drive_mode, onroad_conditions, startup_conditions, already_started=started_ts is not None)
-
-    # Reset before reporting a physical ignition-off transition to manager.
-    # A software-only cycle retains physical ignition and cannot clear the enable preference.
-    if sm.updated["pandaStates"]:
-      reset_for_ignition_off(params, pipeline_started=should_start,
-                             pandas=pandaStates, panda_valid=sm.valid["pandaStates"])
 
     if should_start != should_start_prev or (count == 0):
       params.put_bool("IsEngaged", False, block=True)

@@ -7,8 +7,6 @@ from openpilot.selfdrive.ui.ui_state import ui_state, live_params
 from openpilot.selfdrive.ui.mici.layouts.settings.initial_cruise_speed import InitialCruiseSpeedButton
 from openpilot.starpilot.ui.slc_offset_feature import SlcOffsetOwner, native_parked
 from openpilot.starpilot.galaxy.localization_settings import LocalizationSettingsOwner
-from openpilot.starpilot.drive_state.dashcam_startup import session_change_allowed
-from openpilot.starpilot.drive_state.evidence import PhysicalSource
 from openpilot.starpilot.ui.feature_settings_state import FeatureSettingsRequest
 
 PERSONALITY_TO_INT = log.LongitudinalPersonality.schema.enumerants
@@ -21,7 +19,6 @@ from openpilot.starpilot.ui.umbra.menu_deck import PagedActions
 class TogglesLayoutMici(PagedActions):
   def __init__(self):
     super().__init__()
-    self._dashcam_vehicle = PhysicalSource(ui_state.sm)
     self._slc_offsets = SlcOffsetOwner(ui_state.params, lambda: native_parked(ui_state), lambda: ui_state.CP)
     self._metric_source = self._slc_offsets._raw("IsMetric")
     self._localization = LocalizationSettingsOwner(ui_state.params, lambda: True, lambda: native_parked(ui_state))
@@ -56,14 +53,9 @@ class TogglesLayoutMici(PagedActions):
                                  initial_state=ui_state.params.get_bool("RecordAudio"), toggle_callback=self._on_record_audio,
                                  description="Record microphone audio while driving.\n" +
                                              "Audio is included in dashcam videos in comma connect.")
-    self._enable_openpilot = BigToggle("enable openpilot", initial_state=ui_state.params.get_bool("OpenpilotEnabledToggle"),
-                                       toggle_callback=self._on_enable_openpilot,
-                                       description="Enable to use openpilot driver assistance. Disable to use your car's stock driver assistance. "
-                                                   "With start in dashcam mode enabled, select this while in Park each drive.")
-    self._dashcam_startup = BigToggle("start in dashcam mode", initial_state=ui_state.params.get_bool("StartInDashcamMode"),
-                                      toggle_callback=self._on_dashcam_startup,
-                                      description="Start with stock driver assistance after each ignition cycle or reboot. "
-                                                  "Enable openpilot manually while in Park after the car starts.")
+    enable_openpilot = BigParamControl("enable openpilot", "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
+                                       description="Enable to use openpilot driver assistance.\n" +
+                                                   "Disable to use your car's stock driver assistance.")
 
     self._scroller.add_widgets([
       self._personality_toggle,
@@ -76,8 +68,7 @@ class TogglesLayoutMici(PagedActions):
       self._rhd_toggle,
       record_front,
       record_mic,
-      self._enable_openpilot,
-      self._dashcam_startup,
+      enable_openpilot,
     ])
 
     # Toggle lists
@@ -90,16 +81,11 @@ class TogglesLayoutMici(PagedActions):
       ("IsRhdDetected", self._rhd_toggle),
       ("RecordFront", record_front),
       ("RecordAudio", record_mic),
-      ("OpenpilotEnabledToggle", self._enable_openpilot),
-      ("StartInDashcamMode", self._dashcam_startup),
+      ("OpenpilotEnabledToggle", enable_openpilot),
     )
 
-    self._enable_openpilot.disabled_reason = lambda: ("Start the car and shift to Park before changing this drive's mode."
-                                                       if ui_state.params.get_bool("StartInDashcamMode") else
-                                                       "Disengage before changing this setting.")
-    self._enable_openpilot.set_enabled(self._enable_change_allowed)
-    self._dashcam_startup.disabled_reason = "Park the vehicle before changing this setting."
-    self._dashcam_startup.set_enabled(self._dashcam_preference_allowed)
+    enable_openpilot.disabled_reason = "Disengage before changing this setting."
+    enable_openpilot.set_enabled(lambda: not ui_state.engaged)
     always_on_dm_toggle.disabled_reason = "Driver monitoring is locked on this device."
     always_on_dm_toggle.set_enabled(not ui_state.params.get_bool("AlwaysOnDMLock"))
     record_front.disabled_reason = lambda: ("Driver camera recording is locked by policy." if ui_state.params.get_bool("RecordFrontLock") else
@@ -152,30 +138,6 @@ class TogglesLayoutMici(PagedActions):
       item.set_checked(ui_state.params.get_bool(key))
     self._metric_source = self._slc_offsets._raw("IsMetric")
     self._rhd_source = self._slc_offsets._raw("IsRhdDetected")
-
-  def _session_parked(self) -> bool:
-    return bool(ui_state.started and ui_state.ignition and not ui_state.engaged and
-                self._dashcam_vehicle.status(require_park=True)["allowed"])
-
-  def _enable_change_allowed(self) -> bool:
-    return session_change_allowed(preference=ui_state.params.get_bool("StartInDashcamMode"),
-                                  engaged=ui_state.engaged, started=ui_state.started, ignition=ui_state.ignition,
-                                  parked=self._session_parked)
-
-  def _dashcam_preference_allowed(self) -> bool:
-    return not ui_state.engaged and (self._session_parked() or native_parked(ui_state))
-
-  def _on_enable_openpilot(self, desired: bool) -> None:
-    if self._enable_change_allowed():
-      params = live_params(ui_state.params)
-      params.put_bool("OpenpilotEnabledToggle", desired, block=True)
-      params.put_bool("OnroadCycleRequested", True, block=True)
-    self._enable_openpilot.set_checked(ui_state.params.get_bool("OpenpilotEnabledToggle"))
-
-  def _on_dashcam_startup(self, desired: bool) -> None:
-    if self._dashcam_preference_allowed():
-      live_params(ui_state.params).put_bool("StartInDashcamMode", desired, block=True)
-    self._dashcam_startup.set_checked(ui_state.params.get_bool("StartInDashcamMode"))
 
   def _on_metric(self, desired: bool) -> None:
     self._slc_offsets.change_units(desired, self._metric_source)
