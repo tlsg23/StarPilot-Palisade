@@ -59,6 +59,7 @@ class TrafficSign(IntEnum):
   CAUTION = 1  # DBC Slow/Caution; can accompany a school-zone limit, not proof it is active.
   STOP = 8
   YIELD = 9
+  DO_NOT_PASS = 16  # Video-correlated regulatory sign; observation only, not a passing-zone state.
   # Video-correlated W1-4 signs on 2024 US LX2: both orange and yellow.
   # Direction is the first curve; these are warnings, not numeric limits.
   REVERSE_CURVE_RIGHT = 28
