@@ -90,6 +90,9 @@ def draw_factory_sign(fonts, x: float, y: float, sign: TrafficSign, *, scale: fl
   elif sign is TrafficSign.YIELD:
     points = ((5, 3), (95, 3), (50, 77))
     label, color, size, label_y = 'YIELD', red, 18, 24
+  elif sign is TrafficSign.DO_NOT_PASS:
+    points = ((13, 2), (87, 2), (87, 77), (13, 77))
+    color = white
   else:
     points = ((50, 1), (96, 39), (50, 77), (4, 39))
     label, color, size, label_y = 'CAUTION', yellow, 15, 39
@@ -117,6 +120,10 @@ def draw_factory_sign(fonts, x: float, y: float, sign: TrafficSign, *, scale: fl
       draw_line(fonts.profile, curve_point(*a), curve_point(*b), 5 * scale, yellow)
     for head in ((55, 29), (73, 29)):
       draw_line(fonts.profile, curve_point(*shaft[-1]), curve_point(*head), 5 * scale, yellow)
+  elif sign is TrafficSign.DO_NOT_PASS:
+    # White regulatory sign, with three legible lines in the existing reservation.
+    for text, yy in (('DO', 16), ('NOT', 39), ('PASS', 62)):
+      centered(text, 19, yy, white)
   else:
     centered(label, size, label_y, color)
   centered('DASH', 17, 90, white)

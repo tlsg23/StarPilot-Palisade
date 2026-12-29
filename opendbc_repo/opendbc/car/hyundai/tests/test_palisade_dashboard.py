@@ -191,7 +191,7 @@ def test_palisade_reverse_curve_codes_are_display_only():
 
   for tick in range(1, 15):
     sample(tick, 0)
-  known = {1: TrafficSign.CAUTION, 8: TrafficSign.STOP, 9: TrafficSign.YIELD,
+  known = {1: TrafficSign.CAUTION, 8: TrafficSign.STOP, 9: TrafficSign.YIELD, 16: TrafficSign.DO_NOT_PASS,
            28: TrafficSign.REVERSE_CURVE_RIGHT, 29: TrafficSign.REVERSE_CURVE_LEFT}
   for tick, raw in enumerate(range(64), 15):
     observation = sample(tick, raw)
@@ -206,3 +206,34 @@ def test_palisade_reverse_curve_codes_are_display_only():
                             car_state_stamp=8_000_000_000) is TrafficSign.REVERSE_CURVE_RIGHT
   assert fresh_traffic_sign(curve, now_boot_ns=8_200_000_000, now_mono_ns=8_200_000_000,
                             car_state_stamp=8_200_000_000) is TrafficSign.NONE
+
+
+def test_palisade_do_not_pass_is_display_only():
+  from opendbc.car.hyundai.palisade_dashboard import TrafficSign, read_traffic_sign, fresh_traffic_sign
+  cp = CANParser("hyundai_palisade_2023_generated", [("CLU11", 50), ("LKAS12", math.nan)], 1)
+  cp.message_states[0x53E].require_exact_size = True
+  car = SimpleNamespace(dashboard_limit=Tracker(), palisade_dashboard_enabled=True, palisade_dashboard_diagnostic=None)
+
+  def sample(tick, raw, *, bus=1, length=8):
+    # Route 00000005--a756c003fe at 20:31: byte 7 = 0x30, sign 0x10 plus SLA bit.
+    data = bytes([0x47, ((tick % 16) << 4) | 3, 0, 45, 45, 3, 0, raw])[:length]
+    stamp = tick * 100_000_000
+    cp.update([(stamp, [(0x4F1, bytes([0, 0, 2, 0]), 1), (0x53E, data, bus)])])
+    CarState.update_palisade_dashboard_limit(car, cp)
+    return read_traffic_sign(cp)
+
+  for tick in range(1, 15):
+    sample(tick, 0x20)
+  assert sample(15, 0x10)[0] is TrafficSign.DO_NOT_PASS
+  observation = sample(16, 0x30)
+  assert observation[0] is TrafficSign.DO_NOT_PASS
+  assert car.dashboard_limit.observation.status is Status.VALID
+  assert math.isclose(car.dashboard_limit.observation.speed_mps, 45 * 0.44704)
+  assert sample(17, 0x20, bus=2) == observation
+  assert sample(18, 0x20, length=7) == observation
+  assert fresh_traffic_sign(observation, now_boot_ns=1_800_000_000, now_mono_ns=1_800_000_000,
+                            car_state_stamp=1_800_000_000) is TrafficSign.DO_NOT_PASS
+  assert fresh_traffic_sign(observation, now_boot_ns=1_900_000_000, now_mono_ns=1_900_000_000,
+                            car_state_stamp=1_900_000_000) is TrafficSign.NONE
+  assert sample(20, 0x20)[0] is TrafficSign.NONE
+  assert sample(21, 0x31)[0] is TrafficSign.NONE
