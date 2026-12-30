@@ -93,9 +93,12 @@ def draw_factory_sign(fonts, x: float, y: float, sign: TrafficSign, *, scale: fl
   elif sign is TrafficSign.DO_NOT_PASS:
     points = ((13, 2), (87, 2), (87, 77), (13, 77))
     color = white
+  elif sign is TrafficSign.SCHOOL_CROSSING:
+    points = ((50, 1), (94, 29), (94, 77), (6, 77), (6, 29))
+    label, color, size, label_y = 'SCHOOL', yellow, 16, 50
   else:
     points = ((50, 1), (96, 39), (50, 77), (4, 39))
-    label, color, size, label_y = 'CAUTION', yellow, 15, 39
+    color = yellow
   vertices = [rl.Vector2(x + px * scale, y + py * scale) for px, py in points]
   for i, point in enumerate(vertices):
     draw_line(fonts.profile, point, vertices[(i + 1) % len(vertices)], 3 * scale, color)
@@ -107,18 +110,21 @@ def draw_factory_sign(fonts, x: float, y: float, sign: TrafficSign, *, scale: fl
     draw_text(fonts, text, FontRole.BOLD, font_size, x + 50 * scale - (left + right) / 2,
               y + yy * scale - (top + bottom) / 2, ink)
 
-  if sign in (TrafficSign.REVERSE_CURVE_RIGHT, TrafficSign.REVERSE_CURVE_LEFT):
-    # A mirrored reverse-curve symbol inside the existing amber diamond.
+  if sign in (TrafficSign.CURVE_RIGHT, TrafficSign.CURVE_LEFT, TrafficSign.REVERSE_CURVE_RIGHT, TrafficSign.REVERSE_CURVE_LEFT):
+    # Mirrored curve and reverse-curve symbols inside the existing amber diamond.
     # Coordinates fit the same 100x100 reservation, including the DASH label.
-    right = sign is TrafficSign.REVERSE_CURVE_RIGHT
+    right = sign in (TrafficSign.CURVE_RIGHT, TrafficSign.REVERSE_CURVE_RIGHT)
 
     def curve_point(px, py):
       return rl.Vector2(x + (px if right else 100 - px) * scale, y + py * scale)
 
-    shaft = ((36, 61), (36, 53), (41, 47), (57, 37), (64, 30), (64, 20))
+    if sign in (TrafficSign.CURVE_RIGHT, TrafficSign.CURVE_LEFT):
+      shaft, heads = ((39, 61), (39, 50), (42, 41), (49, 34), (58, 30), (68, 28)), ((57, 20), (60, 39))
+    else:
+      shaft, heads = ((36, 61), (36, 53), (41, 47), (57, 37), (64, 30), (64, 20)), ((55, 29), (73, 29))
     for a, b in zip(shaft, shaft[1:]):
       draw_line(fonts.profile, curve_point(*a), curve_point(*b), 5 * scale, yellow)
-    for head in ((55, 29), (73, 29)):
+    for head in heads:
       draw_line(fonts.profile, curve_point(*shaft[-1]), curve_point(*head), 5 * scale, yellow)
   elif sign is TrafficSign.DO_NOT_PASS:
     # White regulatory sign, with three legible lines in the existing reservation.

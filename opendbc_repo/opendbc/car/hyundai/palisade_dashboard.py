@@ -56,10 +56,13 @@ def dashboard_profile(CP) -> DashboardProfile:
 
 class TrafficSign(IntEnum):
   NONE = 0
-  CAUTION = 1  # DBC Slow/Caution; can accompany a school-zone limit, not proof it is active.
+  SCHOOL_CROSSING = 1  # Video-correlated S1-1 sign; not proof that a school-zone limit is active.
   STOP = 8
   YIELD = 9
   DO_NOT_PASS = 16  # Video-correlated regulatory sign; observation only, not a passing-zone state.
+  # Video-correlated W1-2 single curves; advisory only, not numeric limits.
+  CURVE_RIGHT = 26
+  CURVE_LEFT = 27
   # Video-correlated W1-4 signs on 2024 US LX2: both orange and yellow.
   # Direction is the first curve; these are warnings, not numeric limits.
   REVERSE_CURVE_RIGHT = 28

@@ -15,9 +15,9 @@ def test_paired_factory_sign_is_display_only_and_current_drive():
   data = NS(palisadeTrafficSign=8, sourceCarStateMonoTime=stamp)
   def read(*, car=cp, msg=data, event=stamp, car_stamp=stamp, drive=now-1_000_000_000):
     return palisade_traffic_sign(car, msg, stamp=event, car_stamp=car_stamp, now_ns=now, drive_id=drive)
-  for sign in (1, 8, 9, 16, 28, 29, 0, 17, 27, 30, 31, 48, 60, 61):
+  for sign in (1, 8, 9, 16, 26, 27, 28, 29, 0, 2, 17, 25, 30, 31, 48, 60, 61):
     data.palisadeTrafficSign = sign
-    assert read() == (sign if sign in (1, 8, 9, 16, 28, 29) else 0)
+    assert read() == (sign if sign in (1, 8, 9, 16, 26, 27, 28, 29) else 0)
   data.palisadeTrafficSign = 8
   assert read(drive=stamp) == 0
   assert read(event=stamp+1) == 0

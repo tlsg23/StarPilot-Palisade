@@ -70,7 +70,7 @@ class TestStopSignWidget(unittest.TestCase):
 
   def test_palisade_sign_display_is_fresh_and_preserves_vision_stop(self):
     state = replace(self.state(), stop_sign_observed_ns=0, palisade_traffic_sign_observed_ns=9_900_000_000)
-    for code in (1, 8, 9, 16, 28, 29):
+    for code in (1, 8, 9, 16, 26, 27, 28, 29):
       with patch('openpilot.starpilot.ui.stop_sign_widget.draw_factory_sign') as draw:
         render_stop_sign(NS(profile=Profile.COMPACT), replace(state, palisade_traffic_sign=code))
         self.assertEqual(int(draw.call_args.args[3]), code)
@@ -78,7 +78,7 @@ class TestStopSignWidget(unittest.TestCase):
         render_stop_sign(NS(profile=Profile.COMPACT), replace(state, palisade_traffic_sign=code,
                                                               palisade_traffic_sign_observed_ns=9_700_000_000))
         draw.assert_not_called()
-    for code in (1, 9, 16, 28, 29):
+    for code in (1, 9, 16, 26, 27, 28, 29):
       with patch('openpilot.starpilot.ui.stop_sign_widget.draw_factory_sign') as factory, \
            patch('openpilot.starpilot.ui.stop_sign_widget.draw_stop_sign') as vision:
         render_stop_sign(NS(profile=Profile.COMPACT), replace(state, palisade_traffic_sign=code,
@@ -92,7 +92,7 @@ class TestStopSignWidget(unittest.TestCase):
     fonts = NS(profile=Profile.COMPACT, horizontal_ink=lambda *args: (0., 30.),
                vertical_ink=lambda *args: (0., 15.))
     for sign, shape_edges, label in ((TrafficSign.STOP, 8, 'STOP'), (TrafficSign.YIELD, 3, 'YIELD'),
-                                     (TrafficSign.CAUTION, 4, 'CAUTION')):
+                                     (TrafficSign.SCHOOL_CROSSING, 5, 'SCHOOL')):
       with patch('openpilot.starpilot.ui.stop_sign_widget.draw_line') as edges, \
            patch('openpilot.starpilot.ui.stop_sign_widget.draw_text') as draw:
         draw_factory_sign(fonts, 0., 0., sign, scale=.7)
@@ -100,14 +100,17 @@ class TestStopSignWidget(unittest.TestCase):
         self.assertEqual([call.args[1] for call in draw.call_args_list], [label, 'DASH'])
 
 
-  def test_reverse_curve_symbols_are_mirrored_with_dash_label(self):
+  def test_curve_symbols_are_mirrored_with_dash_label(self):
     from opendbc.car.hyundai.palisade_dashboard import TrafficSign
     from openpilot.starpilot.ui.stop_sign_widget import draw_factory_sign
-    for profile, scale in ((Profile.COMPACT, .7), (Profile.LARGE, 1.5)):
+    single = (TrafficSign.CURVE_RIGHT, TrafficSign.CURVE_LEFT)
+    reverse = (TrafficSign.REVERSE_CURVE_RIGHT, TrafficSign.REVERSE_CURVE_LEFT)
+    for profile, scale, pair in ((Profile.COMPACT, .7, single), (Profile.LARGE, 1.5, single),
+                                 (Profile.COMPACT, .7, reverse), (Profile.LARGE, 1.5, reverse)):
       fonts = NS(profile=profile, horizontal_ink=lambda *args: (0., 30.),
                  vertical_ink=lambda *args: (0., 15.))
       rendered = []
-      for sign in (TrafficSign.REVERSE_CURVE_RIGHT, TrafficSign.REVERSE_CURVE_LEFT):
+      for sign in pair:
         with patch('openpilot.starpilot.ui.stop_sign_widget.draw_line') as edges, \
              patch('openpilot.starpilot.ui.stop_sign_widget.draw_text') as draw:
           draw_factory_sign(fonts, 12., 20., sign, scale=scale)

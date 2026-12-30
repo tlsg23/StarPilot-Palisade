@@ -142,7 +142,7 @@ def test_palisade_traffic_sign_parser():
 
   for tick in range(1, 15):
     sample(tick, 0)
-  for tick, raw, expected in ((15, 1, TrafficSign.CAUTION), (16, 8, TrafficSign.STOP),
+  for tick, raw, expected in ((15, 1, TrafficSign.SCHOOL_CROSSING), (16, 8, TrafficSign.STOP),
                               (17, 9, TrafficSign.YIELD), (18, 31, TrafficSign.NONE), (19, 0, TrafficSign.NONE)):
     sign, stamp, expiry = sample(tick, raw)
     assert sign is expected and 0 < stamp < expiry
@@ -191,7 +191,8 @@ def test_palisade_reverse_curve_codes_are_display_only():
 
   for tick in range(1, 15):
     sample(tick, 0)
-  known = {1: TrafficSign.CAUTION, 8: TrafficSign.STOP, 9: TrafficSign.YIELD, 16: TrafficSign.DO_NOT_PASS,
+  known = {1: TrafficSign.SCHOOL_CROSSING, 8: TrafficSign.STOP, 9: TrafficSign.YIELD, 16: TrafficSign.DO_NOT_PASS,
+           26: TrafficSign.CURVE_RIGHT, 27: TrafficSign.CURVE_LEFT,
            28: TrafficSign.REVERSE_CURVE_RIGHT, 29: TrafficSign.REVERSE_CURVE_LEFT}
   for tick, raw in enumerate(range(64), 15):
     observation = sample(tick, raw)
@@ -237,3 +238,16 @@ def test_palisade_do_not_pass_is_display_only():
                             car_state_stamp=1_900_000_000) is TrafficSign.NONE
   assert sample(20, 0x20)[0] is TrafficSign.NONE
   assert sample(21, 0x31)[0] is TrafficSign.NONE
+
+
+def test_palisade_single_curve_recorded_frames():
+  from opendbc.car.hyundai.palisade_dashboard import TrafficSign, read_traffic_sign
+  cp = CANParser("hyundai_palisade_2023_generated", [("CLU11", 50), ("LKAS12", math.nan)], 1)
+  cp.message_states[0x53E].require_exact_size = True
+  # Route 00000008--ce7b6f1031, W1-2 signs at 103:14 (right) and 104:13 (left).
+  recorded = (("173300373703001a", TrafficSign.CURVE_RIGHT), ("1ad300373703001b", TrafficSign.CURVE_LEFT))
+  for tick, (frame, expected) in enumerate((("0000003737030000", None),) * 14 + recorded, 1):
+    stamp = tick * 100_000_000
+    cp.update([(stamp, [(0x4F1, bytes([0, 0, 2, 0]), 1), (0x53E, bytes.fromhex(frame), 1)])])
+    if expected is not None:
+      assert read_traffic_sign(cp)[0] is expected
