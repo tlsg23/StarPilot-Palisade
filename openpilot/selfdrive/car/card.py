@@ -376,6 +376,15 @@ class Car(VehicleKeepalive):
     if self.toyota_dashboard_gap:
       self.CI.CS.sync_dashboard_gap = self.CI.CC.sync_dashboard_gap = True
     configure_controller(self.CI, self.params)
+    # Optional receive-only diagnostics; never change CarState/control authority.
+    self.palisade_yaw_observer = None
+    if self.CP.brand == 'hyundai' and str(self.CP.carFingerprint) == 'HYUNDAI_PALISADE_2023':
+      try:
+        from openpilot.starpilot.car.hyundai.palisade_yaw import PalisadeYawObserver, eligible as yaw_eligible
+        if yaw_eligible(self.CP, self.CI.CS, HyundaiCanBus(self.CP).ECAN):
+          self.palisade_yaw_observer = PalisadeYawObserver()
+      except Exception:
+        cloudlog.exception("palisade_yaw_diagnostic_init_failed")
     from opendbc.car.toyota.prius_radar_stop import RadarStopHold, supported as prius_radar_stop_supported
     self.prius_radar_stop = RadarStopHold() if prius_radar_stop_supported(self.CP) else None
     self.prius_radar_stop_active = False
@@ -606,6 +615,22 @@ class Car(VehicleKeepalive):
     observe_controller_can(self.CI, can_list)
     preap_card.observe_can(self, can_list)
     CS = self.CI.update(can_list)
+    yaw_observer = getattr(self, 'palisade_yaw_observer', None)
+    if yaw_observer is not None:
+      try:
+        # can_list retains original BOOT timestamps and packet order; inspect
+        # the original event validity without changing the shared CAN converter.
+        for (stamp_ns, frames), raw in zip(can_list, can_strs, strict=True):
+          with log.Event.from_bytes(raw) as event:
+            yaw_observer.ingest(stamp_ns, frames, valid=bool(event.valid))
+        yaw_now_ns = (max((stamp for stamp, _ in can_list), default=yaw_observer.last_packet_ns)
+                      if REPLAY else time.clock_gettime_ns(time.CLOCK_BOOTTIME))
+        yaw_observer.maybe_log(yaw_now_ns, can_healthy=CS.canValid and not CS.canTimeout,
+                               log_event=cloudlog.event)
+      except Exception:
+        # A diagnostic failure must not terminate Card or affect vehicle control.
+        self.palisade_yaw_observer = None
+        cloudlog.exception("palisade_yaw_diagnostic_disabled")
     if interceptor is not None:
       CS.stockAeb |= interceptor.emergency_active(can_received_ns, braking_only=True)
     preap_card.observe_state(self, can_list, CS)
