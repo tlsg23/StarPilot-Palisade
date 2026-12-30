@@ -6,10 +6,12 @@ This presentation catalog supplies the purpose before any genuine prerequisite.
 from openpilot.starpilot.ui.long_profile_feature import CATEGORY_HELP, VALUE_HELP
 from openpilot.starpilot.galaxy.tesla_vehicle_text import WAKE_DESCRIPTION, alpha_long_description, is_tesla
 from openpilot.starpilot.ui.feature_settings_state import SLC_OFFSET_KEYS
+from openpilot.starpilot.galaxy.startup_settings import KEY as STARTUP_KEY, DESCRIPTION as STARTUP_DESCRIPTION
 
 from openpilot.starpilot.longitudinal.enhanced_stop_hold import KEY as HOLD_KEY, DESCRIPTION as HOLD_DESCRIPTION, AUTO_RESUME_DESCRIPTION
 
 DESCRIPTIONS = {
+  STARTUP_KEY: STARTUP_DESCRIPTION,
   'VolkswagenMuteClusterTakeover': 'Hides StarPilot’s takeover message and chime in the instrument cluster. StarPilot’s device alerts stay active.',
   HOLD_KEY: HOLD_DESCRIPTION,
   'GreenLightAlert': 'Chimes once when the model’s traffic-light stop prediction clears while you remain stopped.',

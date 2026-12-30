@@ -123,6 +123,16 @@ class SpeedLimitObservation:
       raise ValueError("A valid observation needs a positive speed limit")
 
 
+def with_palisade_dashboard_diagnostic(observation: SpeedLimitObservation, speed_mps: float) -> SpeedLimitObservation:
+  """Add only an explicitly unverified UI drawer reading, never a sign or target."""
+  if (not math.isfinite(speed_mps) or not 5 * 0.44704 - 1e-5 <= speed_mps <= 85 * 0.44704 + 1e-5 or
+      observation.source == 'dashboard' and observation.kind == ObservationKind.VALID or
+      any(row.source == 'dashboard' and row.kind == 'valid' for row in observation.source_readings)):
+    return observation
+  row = SourceReading('dashboard', True, 'diagnostic', speed_mps)
+  return replace(observation, source_readings=(row, *(other for other in observation.source_readings if other.source != 'dashboard')))
+
+
 @dataclass(frozen=True)
 class OnroadAlert:
   size: AlertSize = AlertSize.NONE
@@ -264,6 +274,8 @@ class OnroadState:
   speed_display_offset_percent: float = 0.0
   horizon_layout: bool = False
   resume_kph: float | None = None
+  palisade_traffic_sign: int = 0
+  palisade_traffic_sign_observed_ns: int = 0
 
   @property
   def signal_prompt(self) -> NavigationDisplay | None:

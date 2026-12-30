@@ -42,7 +42,7 @@ export const SETTINGS_SECTIONS = Object.freeze([
   { id: "sounds", label: "Sounds & Alerts", icon: "bi-volume-up", pages: ["sounds"] },
   { id: "vehicle", label: "Vehicle", icon: "bi-car-front", pages: ["vehicle"] },
   { id: "phone", label: "Phone", icon: "bi-phone", pages: [] },
-  { id: "device", label: "Device & System", icon: "bi-hdd", pages: ["power", "recording", "browser_preferences", "localization", "developer"] },
+  { id: "device", label: "Device & System", icon: "bi-hdd", pages: ["startup", "power", "recording", "browser_preferences", "localization", "developer"] },
   { id: "connections", label: "Connections", icon: "bi-wifi", pages: ["data", "starport_options"] },
 ])
 
@@ -115,6 +115,7 @@ export const isPipCropRow = (row) => ["Visual camera crop editor", "Camera crop 
 const SECTION_LINKS = {
   sounds: [{ label: "Sounds & Alerts", page: "sounds", value: "Adjust alert volumes and manage sound packs" }],
   device: [
+    { label: "Startup preferences", page: "startup", value: "Choose how each drive starts" },
     { label: "Power & Cooling", page: "power", value: "Adjust parked shutdown limits and supported fan cooling" },
     { label: "Recording & Uploads", page: "recording", value: "Manage microphone audio and cabin camera video for driver monitoring" },
     { label: "Browser Preferences", page: "browser_preferences", value: "Manage preferences for this browser" },

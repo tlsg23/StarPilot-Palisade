@@ -125,17 +125,20 @@ class UnifiedSpeedWidget:
     pad = (10 if rect.width < 270 * scale else PADDING) * scale
     cell = (rect.width - 2 * pad) / len(rows)
     for index, row in enumerate(rows):
-      color = rl.WHITE if row.source == active else rl.Color(170, 179, 174, 255)
-      value = str(round(row.speed_mps * (3.6 if state.metric else 2.2369362921))) if row.kind == 'valid' and row.speed_mps is not None else '–'
+      diagnostic = row.kind == 'diagnostic'
+      selected = row.source == active and not diagnostic
+      color = rl.Color(255, 191, 105, 255) if diagnostic else rl.WHITE if selected else rl.Color(170, 179, 174, 255)
+      label = 'Dash test' if diagnostic else labels[row.source]
+      value = str(round(row.speed_mps * (3.6 if state.metric else 2.2369362921))) if row.kind in ('valid', 'diagnostic') and row.speed_mps is not None else '–'
       box = rl.Rectangle(rect.x + pad + index * cell, rect.y, cell, rect.height)
       label_size = max(10, round(22 * scale))
-      while label_size > 9 and self.fonts.measure(labels[row.source], FontRole.NORMAL, label_size).width > cell - 4 * scale:
+      while label_size > 9 and self.fonts.measure(label, FontRole.NORMAL, label_size).width > cell - 4 * scale:
         label_size -= 1
-      val_role = FontRole.MEDIUM if row.source == active else FontRole.NORMAL
+      val_role = FontRole.MEDIUM if selected else FontRole.NORMAL
       val_size = max(12, round(30 * scale))
       while val_size > 10 and self.fonts.measure(value, val_role, val_size).width > cell - 4 * scale:
         val_size -= 1
-      for text, role, font_size, y in ((labels[row.source], FontRole.NORMAL, label_size, rect.y + 10 * scale),
+      for text, role, font_size, y in ((label, FontRole.NORMAL, label_size, rect.y + 10 * scale),
                                        (value, val_role, val_size, rect.y + 36 * scale)):
         width = self.fonts.measure(text, role, font_size).width
         draw_text(self.fonts, text, role, font_size, box.x + (box.width - width) / 2, y, color)

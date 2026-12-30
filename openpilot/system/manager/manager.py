@@ -7,6 +7,7 @@ import time
 import traceback
 
 from openpilot.starpilot.drive_state.owner import DriveStateOwner
+from openpilot.starpilot.drive_state.dashcam_startup import reset_if_configured
 from openpilot.starpilot.drive_state.evidence import PhysicalSource
 from openpilot.starpilot.bookmark_state import clear_bookmark_checkpoint
 from openpilot.cereal import log
@@ -99,6 +100,9 @@ def manager_init() -> None:
     default_value = not os.path.lexists(params.get_param_path("Version")) if k == b"ForceStops" else params.get_default_value(k)
     if default_value is not None and not os.path.lexists(params.get_param_path(k)):
       params.put(k, default_value, block=True)
+
+  # A device/manager boot is always passive for opted-in drivers.
+  reset_if_configured(params, drive_state.root)
 
   # Create folders needed for msgq
   try:
@@ -346,3 +350,4 @@ if __name__ == "__main__":
 
   # manual exit because we are forked
   sys.exit(0)
+

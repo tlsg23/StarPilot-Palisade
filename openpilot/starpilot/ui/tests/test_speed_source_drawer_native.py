@@ -165,6 +165,59 @@ class DrawerNativeTest(unittest.TestCase):
     self.assertNotIn(FontRole.MEDIUM, [call.args[1] for call in foreground_calls(fonts.draw)])
 
 
+  def test_palisade_discovery_display_only_and_stale_rejection(self):
+    from opendbc.car import structs
+    from opendbc.car.dashboard_speed_limit import Status, Tracker
+    from opendbc.car.hyundai.values import CAR, HyundaiFlags
+    from openpilot.starpilot.car.hyundai.dashboard import write_palisade_diagnostic
+    from openpilot.starpilot.ui.runtime_snapshot import palisade_diagnostic_speed
+    from openpilot.starpilot.ui.onroad_state import with_palisade_dashboard_diagnostic
+
+    camera = SimpleNamespace(ecu=structs.CarParams.Ecu.fwdCamera, address=0x7C4, brand='hyundai',
+                             subAddress=0, logging=False, fwVersion=b"\xf1\x00LX2 MFC  AT USA LHD 1.00 1.03 99211-S8600 250101")
+    cp = SimpleNamespace(carFingerprint=CAR.HYUNDAI_PALISADE_2023, flags=HyundaiFlags.CANFD_LKA_STEER_MSG,
+                         carFw=[camera], carVin='0' * 17)
+    parsed = SimpleNamespace(dashboard_limit=Tracker(), palisade_dashboard_diagnostic=Tracker())
+    parsed.palisade_dashboard_diagnostic.update(START - 10_000_000, Status.VALID, 70 * 0.44704,
+                                               valid_until_ns=START + 50_000_000)
+    state = SimpleNamespace(canValid=True, canTimeout=False)
+    published = write_palisade_diagnostic(parsed, state, None, car_state_stamp=START)
+    with log.Event.from_bytes(published.to_bytes()) as event:
+      message = event.starpilotCarState
+      value = palisade_diagnostic_speed(cp, message, stamp=START, car_stamp=START, now_ns=START)
+      self.assertAlmostEqual(value, 70 * 0.44704, places=5)
+      self.assertIsNone(palisade_diagnostic_speed(cp, message, stamp=START, car_stamp=START, now_ns=START + 201_000_000))
+      self.assertIsNone(palisade_diagnostic_speed(cp, message, stamp=START, car_stamp=START + 21_000_000, now_ns=START + 21_000_000))
+      self.assertIsNone(palisade_diagnostic_speed(cp, message, stamp=START + 1, car_stamp=START + 1, now_ns=START + 1))
+      self.assertIsNone(palisade_diagnostic_speed(SimpleNamespace(**(vars(cp) | {'flags': 0})),
+                                                message, stamp=START, car_stamp=START, now_ns=START))
+      original = SpeedLimitObservation(ObservationKind.VALID, 'map', 25, accepted_speed_limit_mps=25,
+                                       accepted_source='map', effective_cap_mps=25)
+      shown = with_palisade_dashboard_diagnostic(original, value)
+      self.assertEqual(replace(shown, source_readings=()), original)
+      self.assertEqual(shown.source_readings[0].kind, 'diagnostic')
+      self.assertEqual(shown.source_readings[0].source, 'dashboard')
+      self.assertEqual(shown.source_readings[0].speed_mps, value)
+      self.assertEqual(with_palisade_dashboard_diagnostic(original, float('nan')), original)
+      self.assertEqual(with_palisade_dashboard_diagnostic(original, 200.), original)
+      unknown = SpeedLimitObservation()
+      self.assertEqual(with_palisade_dashboard_diagnostic(unknown, value).kind, ObservationKind.UNKNOWN)
+      self.assertIsNone(with_palisade_dashboard_diagnostic(unknown, value).speed_limit_mps)
+      self.assertEqual(parsed.dashboard_limit.observation.status, Status.UNKNOWN)
+      self.assertEqual(parsed.dashboard_limit.observation.speed_mps, 0.0)
+      fonts = SimpleNamespace(profile=Profile.LARGE, measure=lambda *args: SimpleNamespace(width=20, height=20), draw=Mock())
+      widget = UnifiedSpeedWidget(Mock(spec=BitmapFonts, **vars(fonts)))
+      widget._draw_sources(rl.Rectangle(88, 545, 320, 76), OnroadState(False, False, 20, 100, shown))
+      from openpilot.starpilot.ui.tests.test_unified_speed_native import foreground_calls
+      drawn = [(call.args[0], call.args[1]) for call in foreground_calls(fonts.draw)]
+      self.assertEqual(drawn, [('Dash test', FontRole.NORMAL), ('70', FontRole.NORMAL)])
+    for bad_state, time_ns in ((state, START + 51_000_000), (SimpleNamespace(canValid=False, canTimeout=False), START),
+                               (SimpleNamespace(canValid=True, canTimeout=True), START)):
+      expired = write_palisade_diagnostic(parsed, bad_state, None, car_state_stamp=time_ns)
+      self.assertEqual(expired.starpilotCarState.dashboardSpeedLimit, 0.)
+    self.assertIsNone(write_palisade_diagnostic(SimpleNamespace(dashboard_limit=Tracker()), state, None, car_state_stamp=START))
+
+
 @pytest.fixture(autouse=True)
 def mock_sign_graphics(monkeypatch):
   monkeypatch.setattr('openpilot.starpilot.ui.speed_limit_shapes.SpeedLimitShapes.outline', Mock())
