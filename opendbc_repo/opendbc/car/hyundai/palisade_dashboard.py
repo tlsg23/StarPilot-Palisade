@@ -3,7 +3,9 @@
 Never use a diagnostic profile for speed-limit control, firmware matching,
 or control authority. The shared platform also contains Kia Telluride.
 """
+from dataclasses import dataclass
 from enum import Enum, IntEnum
+import math
 import re
 
 from opendbc.car import structs
@@ -98,3 +100,81 @@ def fresh_traffic_sign(observation, *, now_boot_ns, now_mono_ns, car_state_stamp
       0 < source_mono_ns <= car_state_stamp <= now_mono_ns):
     return sign
   return TrafficSign.NONE
+
+
+@dataclass(frozen=True)
+class FuelReading:
+  percent: int
+  range_miles: int | None
+  stamp: int
+  expiry: int
+
+
+FUEL_SMOOTHING_S = 30.
+FUEL_MAX_AGE_NS = 2_000_000_000
+# A fill-up is a real step, not slosh. Follow it at once after it has held this long.
+FUEL_STEP_PERCENT = 10
+FUEL_STEP_HOLD_NS = 5_000_000_000
+
+
+class FuelGauge:
+  """Receive-only cluster fuel level and distance to empty, for display.
+
+  The level moves a few percent with slosh and slope, so it is smoothed and the
+  shown whole percent changes only once the smoothed level has clearly moved.
+  """
+
+  def __init__(self):
+    self._last_ns = 0
+    self._level: float | None = None
+    self._shown = 0
+    self._step_ns = 0
+
+  def update(self, parser) -> FuelReading | None:
+    stamp, expiry = parser_expiry(parser, "CLU15", "CF_Clu_FuelLevelPct")
+    if not 0 < stamp < expiry:
+      return None
+    try:
+      raw = parser.vl["CLU15"]["CF_Clu_FuelLevelPct"]
+    except KeyError:
+      return None
+    if not 0 <= raw <= 100:
+      return None
+    if stamp > self._last_ns:
+      self._smooth(raw, stamp)
+      self._last_ns = stamp
+    return FuelReading(self._shown, self._range(parser), stamp, expiry)
+
+  def _smooth(self, raw, stamp):
+    if self._level is None:
+      self._level, self._shown = float(raw), int(raw)
+      return
+    if abs(raw - self._level) < FUEL_STEP_PERCENT:
+      self._step_ns = 0
+    elif not self._step_ns:
+      self._step_ns = stamp
+    elif stamp - self._step_ns >= FUEL_STEP_HOLD_NS:
+      self._level, self._shown, self._step_ns = float(raw), int(raw), 0
+      return
+    self._level += (raw - self._level) * (1 - math.exp(-(stamp - self._last_ns) / 1e9 / FUEL_SMOOTHING_S))
+    if abs(self._level - self._shown) >= .75:
+      self._shown = round(self._level)
+
+  @staticmethod
+  def _range(parser) -> int | None:
+    # Logged US cars report miles here. The unit with a km/h cluster is unknown, so show none.
+    stamp, expiry = parser_expiry(parser, "CLU13", "CF_Clu_DTE")
+    unit_stamp, unit_expiry = parser_expiry(parser, "CLU11", "CF_Clu_SPEED_UNIT")
+    try:
+      raw = parser.vl["CLU13"]["CF_Clu_DTE"]
+      if 0 < stamp < expiry and 0 < unit_stamp < unit_expiry and parser.vl["CLU11"]["CF_Clu_SPEED_UNIT"] == 1 and 0 <= raw < 1000:
+        return int(raw)
+    except KeyError:
+      pass
+    return None
+
+
+def fresh_fuel(reading, *, now_boot_ns) -> FuelReading | None:
+  if isinstance(reading, FuelReading) and 0 <= now_boot_ns - reading.stamp <= FUEL_MAX_AGE_NS and now_boot_ns <= reading.expiry:
+    return reading
+  return None

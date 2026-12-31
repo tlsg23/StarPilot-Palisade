@@ -737,6 +737,7 @@ BO_ 1312 CGW3: 8 XXX
 
 BO_ 1322 CLU15: 8 XXX
  SG_ CF_Clu_ClusterSound : 38|1@1- (1,0) [0|0] "" XXX
+ SG_ CF_Clu_FuelLevelPct : 57|7@1+ (1,0) [0|100] "%" XXX
  SG_ CF_Clu_Gear : 9|4@1+ (1,0) [0|0] "" XXX
  SG_ CF_Clu_HudBrightDnSW : 24|2@1+ (1,0) [0|0] "" XXX
  SG_ CF_Clu_HudBrightUpSW : 22|2@1+ (1,0) [0|0] "" XXX

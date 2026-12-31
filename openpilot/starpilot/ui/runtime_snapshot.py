@@ -188,6 +188,20 @@ def palisade_traffic_sign(cp, companion, *, stamp: int, car_stamp: int, now_ns: 
   return 0
 
 
+def palisade_fuel(cp, companion, *, stamp: int, now_ns: int, drive_id: int) -> tuple[int | None, int | None]:
+  """Fuel percent and miles to empty for the HUD only."""
+  if cp is None or companion is None:
+    return None, None
+  try:
+    percent, miles = int(companion.palisadeFuelPercent), int(companion.palisadeRangeMiles)
+    if (0 <= percent <= 100 and 0 < drive_id < stamp <= now_ns and now_ns - stamp <= 1_000_000_000 and
+        dashboard_profile(cp) is not DashboardProfile.DISABLED):
+      return percent, miles if miles >= 0 else None
+  except (AttributeError, KeyError, TypeError, ValueError):
+    pass
+  return None, None
+
+
 def display_aol_latch(sm: Any, now_ns: int, *, after_frame: int) -> bool:
   raw = display_message(sm, INTENT_SERVICE, now_ns, after_frame=after_frame)
   intent = decode_intent(raw) if raw is not None else None
@@ -958,6 +972,9 @@ class RuntimeSnapshotAdapter:
     factory_sign = (palisade_traffic_sign(cp, drive_mode_source, stamp=int(sm.logMonoTime['starpilotCarState']),
                                           car_stamp=int(sm.logMonoTime['carState']), now_ns=now_ns, drive_id=drive_id)
                     if display_car_valid and drive_mode_source is not None else 0)
+    fuel_percent, fuel_range_miles = palisade_fuel(
+      cp, drive_mode_source, stamp=int(sm.logMonoTime['starpilotCarState']) if drive_mode_source is not None else 0,
+      now_ns=now_ns, drive_id=drive_id)
     alert = self._drive_mode_notice.update(
       drive_mode_source, display_car, cp=cp, drive_frame=after,
       event_ns=int(sm.logMonoTime['starpilotCarState']) if drive_mode_source is not None else 0, now_ns=now_ns,
@@ -1080,7 +1097,7 @@ class RuntimeSnapshotAdapter:
       getattr(display_plan, 'modelMonoTime', None) <= display_force_stop.sourcePlanMonoTime ==
       sm.logMonoTime['longitudinalPlan'] == sm.logMonoTime['starpilotLongitudinalPlan'])
     onroad = OnroadState(weather_location=weather_location, developer_metrics=developer_metrics, stop_sign_observed_ns=stop_observed_ns,
-                         palisade_traffic_sign=factory_sign,
+                         palisade_traffic_sign=factory_sign, fuel_percent=fuel_percent, fuel_range_miles=fuel_range_miles,
                          palisade_traffic_sign_observed_ns=int(sm.logMonoTime['starpilotCarState']) if factory_sign else 0,
                          engaged=display_lat_active or display_long_active or longitudinal_overridden, camera_available=started,
                          speed_mps=raw_speed, cruise_kph=cruise, resume_kph=resume_kph, speed_limit=observation,

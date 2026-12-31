@@ -1,7 +1,7 @@
 from opendbc.car.hyundai import escc
 from opendbc.car.hyundai.generic_hda2_startup import carnival_local_can, carnival_long, sorento_mes_long
 from opendbc.car.hyundai.discovery import kona_ev_non_scc_firmware
-from opendbc.car.hyundai.palisade_dashboard import DashboardProfile, dashboard_profile, read_traffic_sign
+from opendbc.car.hyundai.palisade_dashboard import DashboardProfile, FuelGauge, dashboard_profile, read_traffic_sign
 from opendbc.car.hyundai.canfd_lfa_status import (CANFDClusterStatus, CANFDLfaStatus, CANFDLkasDamping,
                                                   preserves_stock_lfa, preserves_stock_lkas_damping, sportage_hybrid_handoff_profile)
 from opendbc.car.hyundai.left_paddle import has_left_paddle
@@ -179,6 +179,8 @@ class CarState(CarStateBase):
     self.palisade_dashboard_enabled = palisade_profile is DashboardProfile.TRUSTED
     self.palisade_dashboard_diagnostic = LimitTracker() if palisade_profile is DashboardProfile.DIAGNOSTIC else None
     self.palisade_traffic_sign = None
+    self.palisade_fuel_gauge = FuelGauge()
+    self.palisade_fuel = None
     # The refresh Elantra has a qualified camera sign source.
     self.can_limit_sources = (not CP.flags & HyundaiFlags.CANFD and not is_blended(CP) and
                               CP.carFingerprint != CAR.HYUNDAI_ELANTRA_HEV_2024)
@@ -529,6 +531,7 @@ class CarState(CarStateBase):
     if self.palisade_dashboard_enabled or self.palisade_dashboard_diagnostic is not None:
       self.update_palisade_dashboard_limit(cp)
       self.palisade_traffic_sign = read_traffic_sign(cp)
+      self.palisade_fuel = self.palisade_fuel_gauge.update(cp)
     elif self.camera_limit_source:
       self.update_camera_dashboard_limit(cp, cp_cam)
     elif self.can_limit_sources:

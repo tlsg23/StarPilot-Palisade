@@ -331,6 +331,14 @@ export const LayoutWidgetPreview = {
         <text :x="widget.width / 2" :y="widget.height * 101 / 112" text-anchor="middle" dominant-baseline="middle" :font-size="widget.height * 30 / 112" font-weight="500" fill="#fffffff2"
           style="filter: drop-shadow(2px 2px 1px #000000aa)">14 seconds</text>
       </template>
+      <g v-else-if="widget.kind === 'fuel'">
+        <rect width="400" height="116" rx="23" fill="#0f0d17" fill-opacity=".8" />
+        <path d="M31 82V34a6 6 0 0 1 6-6h20a6 6 0 0 1 6 6v48Z M26 82h42 M39 40h16v13H39Z M63 56h6v16a5 5 0 0 0 10 0V46l-8-9" fill="none" stroke="#f5f2fc" stroke-width="4" />
+        <text x="100" y="62" font-size="50" font-weight="700" fill="#f5f2fc">72%</text>
+        <text x="378" y="60" text-anchor="end" font-size="34" font-weight="600" fill="#d6d2e0">286 mi</text>
+        <rect x="102" y="82" width="276" height="12" rx="6" fill="#ffffff" fill-opacity=".2" />
+        <rect x="102" y="82" width="199" height="12" rx="6" fill="#46c86e" />
+      </g>
       <g v-else-if="widget.kind === 'weather'">
         <rect x="1" y="1" :width="widget.width - 2" :height="widget.height - 2" :rx="widget.height * .1"
           :fill="palette.cardFill" :stroke="palette.cardBorder" />

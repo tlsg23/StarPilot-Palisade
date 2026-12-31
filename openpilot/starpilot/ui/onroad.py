@@ -18,6 +18,7 @@ from typing import Protocol
 
 from openpilot.starpilot.ui.raylib import rl
 
+from openpilot.starpilot.ui.onroad_fuel import render_fuel
 from openpilot.starpilot.ui.onroad_rear_fog import render_rear_fog
 from openpilot.starpilot.ui import clip
 from openpilot.system.ui.lib.application import gui_app
@@ -423,6 +424,8 @@ class OnroadView:
       if "network_signal" in state.customization["layouts"]["large"]:
         if signal := getattr(self, "network_signal", None):
           submit("network_signal", lambda: signal.render(state))
+      if "fuel" in state.customization["layouts"]["large"] and state.alert.size == AlertSize.NONE:
+        submit("fuel", lambda: render_fuel(self.fonts, state))
       if "car_exit" in state.customization["layouts"]["large"]:
         if exit_layer := getattr(self, "projection_exit_layer", None):
           submit("car_exit", lambda: exit_layer(state))

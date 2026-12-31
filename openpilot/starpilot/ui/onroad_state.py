@@ -276,6 +276,8 @@ class OnroadState:
   resume_kph: float | None = None
   palisade_traffic_sign: int = 0
   palisade_traffic_sign_observed_ns: int = 0
+  fuel_percent: int | None = None
+  fuel_range_miles: int | None = None
 
   @property
   def signal_prompt(self) -> NavigationDisplay | None:

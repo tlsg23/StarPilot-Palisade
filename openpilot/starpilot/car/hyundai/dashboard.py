@@ -3,7 +3,7 @@ import time
 
 from opendbc.car.dashboard_speed_limit import Status
 from opendbc.car.hyundai.values import HyundaiFlags
-from opendbc.car.hyundai.palisade_dashboard import TrafficSign, fresh_traffic_sign
+from opendbc.car.hyundai.palisade_dashboard import TrafficSign, fresh_fuel, fresh_traffic_sign
 from openpilot.cereal import messaging
 from openpilot.starpilot.car.mazda.dashboard import write_stop_sign
 
@@ -19,6 +19,7 @@ def capable(cp):
 def compose(cp, parsed, state, message, *, car_state_stamp):
   message = write_palisade_diagnostic(parsed, state, message, car_state_stamp=car_state_stamp)
   message = write_palisade_traffic_sign(parsed, state, message, car_state_stamp=car_state_stamp)
+  message = write_palisade_fuel(parsed, state, message)
   if not capable(cp):
     return message
   message = write_stop_sign(parsed, state, message, car_state_stamp=car_state_stamp)
@@ -43,6 +44,19 @@ def write_palisade_traffic_sign(parsed, state, message, *, car_state_stamp):
       sign = fresh_traffic_sign(getattr(parsed, 'palisade_traffic_sign', None),
                                 now_boot_ns=boot, now_mono_ns=before, car_state_stamp=car_state_stamp)
   message.starpilotCarState.palisadeTrafficSign = int(sign)
+  return message
+
+
+def write_palisade_fuel(parsed, state, message):
+  """Display and logging only; nothing in the driving path reads fuel."""
+  if message is None or not state.canValid or state.canTimeout:
+    return message
+  boot = time.clock_gettime_ns(getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC))
+  fuel = fresh_fuel(getattr(parsed, 'palisade_fuel', None), now_boot_ns=boot)
+  if fuel is not None:
+    message.starpilotCarState.palisadeFuelPercent = fuel.percent
+    if fuel.range_miles is not None:
+      message.starpilotCarState.palisadeRangeMiles = fuel.range_miles
   return message
 
 

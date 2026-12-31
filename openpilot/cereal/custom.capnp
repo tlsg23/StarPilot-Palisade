@@ -235,6 +235,8 @@ struct StarPilotCarState @0xf35cc4560bbf6ec2 {
   preapRadarStatus @43 :UInt8;  # Tesla pre-AP radar: 0 = leads available, 1 = points withheld, 2 = radar silent
   preapFollowDial @44 :UInt8;  # Tesla pre-AP cruise-stalk distance dial: 1..7, 0 = not reported
   palisadeTrafficSign @45 :UInt8;  # Display/log only: 0 unavailable, 1 school crossing, 8 stop, 9 yield, 16 do not pass, 26/27 curve right/left, 28/29 reverse curve right/left. Never write to dashboardStopSign.
+  palisadeFuelPercent @46 :Int8 = -1;  # Display/log only: smoothed cluster fuel level 0..100, -1 unavailable
+  palisadeRangeMiles @47 :Int16 = -1;  # Display/log only: cluster distance to empty, -1 unavailable
 
   struct ToyotaCruise {
     version @0 :UInt16;
