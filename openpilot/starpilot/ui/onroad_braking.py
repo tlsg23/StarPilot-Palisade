@@ -1,6 +1,6 @@
 """StarPort card naming what is slowing the car. Hidden unless StarPilot is braking."""
 from openpilot.starpilot.ui.braking_geometry import BRAKING_SIZE
-from openpilot.starpilot.ui.onroad_state import OnroadState, slc_action_occludes
+from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadState, slc_action_occludes
 from openpilot.starpilot.ui.presentation import FontRole
 from openpilot.starpilot.ui.raylib import rl
 
@@ -13,6 +13,8 @@ COLORS = {'lead': rl.Color(255, 176, 60, 255), 'stop': rl.Color(255, 84, 84, 255
 OTHER = rl.Color(214, 210, 224, 255)
 TITLE_SIZE, DETAIL_SIZE, MIN_SIZE = 46, 34, 24
 LEFT, RIGHT = 44, 22
+# Ordinary alerts cover only the bottom of the screen; AlertRenderer draws them from these heights down.
+ALERT_TOP = {AlertSize.NONE: 1080, AlertSize.SMALL: 1080 - 271, AlertSize.MID: 1080 - 420, AlertSize.FULL: 0}
 
 
 def _fit(fonts, text: str, role: FontRole, size: int, width: float) -> int:
@@ -28,6 +30,8 @@ def render_braking(fonts, state: OnroadState) -> None:
     return
   x, y = placed['x'], placed['y']
   width, height = BRAKING_SIZE
+  if y + height > ALERT_TOP[state.alert.size]:
+    return
   if slc_action_occludes(fonts.profile, state, (x, y, x + width, y + height)):
     return
   rl.draw_rectangle_rounded(rl.Rectangle(x, y, width, height), .4, 12, CARD)

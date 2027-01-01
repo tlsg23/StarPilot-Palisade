@@ -464,10 +464,10 @@ class TestOnroadAxes(unittest.TestCase):
 
     self.assertIsNone(reason(0))
     self.assertIsNone(reason(0, braking_enabled=True))
-    shown = reason(200, braking_enabled=True)
+    shown = reason(300, braking_enabled=True)
     self.assertEqual((shown.title, shown.detail), ('Car ahead', '95 ft, slowing'))
     plan.longitudinalPlanSource = 'cruise'
-    reason(300, braking_enabled=True)
+    reason(350, braking_enabled=True)
     self.assertEqual(reason(900, braking_enabled=True).detail, 'Possible stop ahead')
     sm.put('starpilotLongitudinalPlan', NS(version=1, driveStartMonoTime=NOW - 2_000_000_000, forceStopEpisodeMonoTime=NOW - 20_000_000,
                                            forceStopBraking=False, forceStopHolding=False, modelMonoTime=plan.modelMonoTime, sourcePlanMonoTime=NOW))

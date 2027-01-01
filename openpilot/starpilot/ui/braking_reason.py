@@ -2,9 +2,9 @@
 from dataclasses import dataclass, replace
 import math
 
-START_ACCEL = -.3
-END_ACCEL = -.15
-START_NS = 150_000_000
+START_ACCEL = -.15
+END_ACCEL = -.05
+START_NS = 300_000_000
 SWITCH_NS = 500_000_000
 HOLD_NS = 2_000_000_000
 SIGN_NS = 5_000_000_000
@@ -62,8 +62,8 @@ def stop_episode(stop, plan, *, drive_id: int) -> bool:
 
 
 def classify(plan, *, car, radar=None, stopping=False, sign_seen=False, curve=None, slc=None, metric=False,
-             stops_enabled=False, navigating=False) -> BrakeReason:
-  """Name the input that set the plan's acceleration."""
+             stops_enabled=False, navigating=False) -> BrakeReason | None:
+  """Name the input that set the plan's acceleration, or None while it only trims speed to hold a cap."""
   source = str(plan.longitudinalPlanSource)
   decel = max(0., -float(plan.aTarget))
   if source in ('lead0', 'lead1', 'lead2'):
@@ -86,6 +86,9 @@ def classify(plan, *, car, radar=None, stopping=False, sign_seen=False, curve=No
     return BrakeReason('limit', 'Speed limit', f'Slowing to {_speed(slc.effectiveCap, metric)}', decel)
   if set_mps is not None and car.vEgo > set_mps + CAP_MARGIN_MPS:
     return BrakeReason('set', 'Set speed', f'Slowing to {_speed(set_mps, metric)}', decel)
+  caps = [cap for cap in (set_mps, slc.effectiveCap if slc is not None and slc.hasCeiling else None) if cap]
+  if caps and decel < SETTLE_DECEL and car.vEgo > min(caps) - CAP_MARGIN_MPS:
+    return None
   # Enhanced Stops lowers the target speed before it commits to a stop, and the plan does not name it.
   # With every published cap above our speed, and no route, it is the input left.
   if stops_enabled and not navigating:
@@ -106,6 +109,12 @@ class BrakingReasonTracker:
     self._candidate: tuple[str, int] | None = None
     self._sign_ns = 0
 
+  def _release(self, now_ns: int) -> BrakeReason | None:
+    self._candidate = None
+    if self._shown is not None:
+      self._shown = replace(self._shown, active=False, decel=0.) if now_ns - self._active_ns < HOLD_NS else None
+    return self._shown
+
   def update(self, now_ns: int, *, drive, active: bool, plan, car, radar=None, stopping=False, sign_now=False,
              curve=None, slc=None, metric=False, stops_enabled=False, navigating=False) -> BrakeReason | None:
     if drive != self._drive or now_ns < self._active_ns:
@@ -115,17 +124,15 @@ class BrakingReasonTracker:
     target = float(plan.aTarget) if active and plan is not None and car is not None else math.nan
     threshold = END_ACCEL if self._shown is not None and self._shown.active else START_ACCEL
     if not math.isfinite(target) or target > threshold or car.vEgo < STOPPED_MPS:
-      self._candidate = None
-      if self._shown is not None:
-        self._shown = replace(self._shown, active=False, decel=0.) if now_ns - self._active_ns < HOLD_NS else None
-      return self._shown
+      return self._release(now_ns)
     reason = classify(plan, car=car, radar=radar, stopping=stopping, curve=curve, slc=slc, metric=metric,
                       stops_enabled=stops_enabled, navigating=navigating,
                       sign_seen=0 < self._sign_ns and now_ns - self._sign_ns < SIGN_NS)
-    if (self._shown is not None and self._shown.active and self._shown.kind in ('limit', 'set') and reason.decel < SETTLE_DECEL and
-        reason.detail in ('', 'Possible stop ahead') and reason.kind in ('stop', 'speed')):
-      # The last of a slowdown to a cap happens inside its margin. It is still that slowdown.
-      reason = replace(self._shown, decel=reason.decel)
+    if reason is None:
+      # The last of a slowdown to a cap happens inside its margin and is still that slowdown. Otherwise it is not worth a card.
+      if self._shown is None or not self._shown.active or self._shown.kind not in ('limit', 'set'):
+        return self._release(now_ns)
+      reason = replace(self._shown, decel=-target)
     if self._shown is not None and self._shown.active and self._shown.kind == reason.kind:
       self._candidate = None
       self._shown, self._active_ns = reason, now_ns

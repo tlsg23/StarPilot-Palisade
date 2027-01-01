@@ -427,7 +427,7 @@ class OnroadView:
           submit("network_signal", lambda: signal.render(state))
       if "fuel" in state.customization["layouts"]["large"] and state.alert.size == AlertSize.NONE:
         submit("fuel", lambda: render_fuel(self.fonts, state))
-      if "braking" in state.customization["layouts"]["large"] and state.alert.size == AlertSize.NONE:
+      if "braking" in state.customization["layouts"]["large"]:
         submit("braking", lambda: render_braking(self.fonts, state))
       if "car_exit" in state.customization["layouts"]["large"]:
         if exit_layer := getattr(self, "projection_exit_layer", None):

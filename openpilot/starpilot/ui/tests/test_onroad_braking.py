@@ -10,6 +10,7 @@ from openpilot.starpilot.ui import onroad_braking
 from openpilot.starpilot.ui.braking_reason import HOLD_NS, BrakeReason, BrakingReasonTracker, classify, stop_episode
 from openpilot.starpilot.ui.layout_preview_renderer import sample_state
 from openpilot.starpilot.ui.onroad_customization import default_document
+from openpilot.starpilot.ui.onroad_state import AlertSize
 
 VIEWPORT = (1920, 1080)
 STEP = 50_000_000
@@ -93,10 +94,10 @@ class Drive:
 
 def test_only_real_braking_shows_then_lingers():
   drive = Drive()
-  assert drive.step(40, accel=-.2) is None
-  assert drive.step(2) is None
-  assert drive.step(2).active
-  assert drive.step(20, accel=-.2).active  # Easing off keeps the same card.
+  assert drive.step(40, accel=-.1) is None
+  assert drive.step(5, accel=-.2) is None
+  assert drive.step(3, accel=-.2).active
+  assert drive.step(20, accel=-.1).active  # Easing off keeps the same card.
   held = drive.step(accel=.1)
   assert held.title == 'Car ahead' and not held.active
   assert drive.step(HOLD_NS // STEP - 2, active=False) is not None
@@ -124,6 +125,9 @@ def test_settling_onto_the_limit_keeps_naming_the_limit():
   assert step(10, 18., -.6).detail == 'Slowing to 36 mph'
   assert step(40, 16.3, -.25).title == 'Speed limit'
   assert step(1, 16.1, -.05).title == 'Speed limit'
+  step(60, 16., 0.)
+  assert step(40, 16.2, -.3) is None  # Only holding the limit, as on a downhill.
+  step(10, 18., -.6)
   # Harder braking at the limit, or a committed stop, is a new cause.
   step(10, 18., -.6)
   assert step(12, 16.2, -1.2).detail == 'Possible stop ahead'
@@ -164,3 +168,18 @@ def test_card_text(reason, texts):
       if not enabled:
         fonts.draw.assert_not_called()
   assert [call.args[0] for call in fonts.draw.call_args_list] == texts
+
+
+@pytest.mark.parametrize('size,y,visible', (
+  (AlertSize.SMALL, 500, True), (AlertSize.MID, 500, True), (AlertSize.FULL, 500, False),
+  (AlertSize.SMALL, 720, False), (AlertSize.MID, 560, False), (AlertSize.NONE, 940, True)))
+def test_card_stays_beside_small_alerts(size, y, visible):
+  document = default_layout_for_viewport(VIEWPORT)
+  document['widgets']['braking'].update(enabled=True, y=y)
+  state = sample_state('general', projection_customization(document, default_document()))
+  state = replace(state, brake_reason=BrakeReason('curve', 'Curve'), alert=replace(state.alert, size=size))
+  fonts = Mock()
+  fonts.measure.return_value = NS(width=100)
+  with patch.object(onroad_braking, 'rl', Mock(wraps=onroad_braking.rl, draw_rectangle_rounded=Mock())):
+    onroad_braking.render_braking(fonts, state)
+  assert fonts.draw.called is visible
