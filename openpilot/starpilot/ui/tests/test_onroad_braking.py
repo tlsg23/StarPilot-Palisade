@@ -112,6 +112,26 @@ def test_cause_changes_without_flicker():
   assert drive.step(2, source='e2e').kind == 'model'
 
 
+def test_settling_onto_the_limit_keeps_naming_the_limit():
+  drive = Drive()
+
+  def step(count, speed, accel, **kw):
+    for _ in range(count):
+      drive.now += STEP
+      reason = drive.tracker.update(drive.now, drive=1, active=True, plan=plan('cruise', accel), car=NS(vEgo=speed, vCruise=137.),
+                                    slc=slc(16.), stops_enabled=True, **kw)
+    return reason
+  assert step(10, 18., -.6).detail == 'Slowing to 36 mph'
+  assert step(40, 16.3, -.25).title == 'Speed limit'
+  assert step(1, 16.1, -.05).title == 'Speed limit'
+  # Harder braking at the limit, or a committed stop, is a new cause.
+  step(10, 18., -.6)
+  assert step(12, 16.2, -1.2).detail == 'Possible stop ahead'
+  step(60, 16., 0.)
+  step(10, 18., -.6)
+  assert step(12, 16.2, -.3, stopping=True).title == 'Enhanced Stops'
+
+
 def test_new_drive_and_standstill_clear_it():
   drive = Drive()
   assert drive.step(10) is not None

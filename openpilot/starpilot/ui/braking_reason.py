@@ -12,6 +12,8 @@ STOPPED_MPS = .3
 # A farther car is not why the model slows, so do not blame it.
 # A speed cap this close to, or above, the car's speed cannot explain real braking.
 CAP_MARGIN_MPS = .5
+# Settling onto a speed limit or set speed brakes this gently; anything harder needs another cause.
+SETTLE_DECEL = .5
 MODEL_LEAD_SECONDS, MODEL_LEAD_MARGIN_M = 4., 10.
 
 
@@ -120,6 +122,10 @@ class BrakingReasonTracker:
     reason = classify(plan, car=car, radar=radar, stopping=stopping, curve=curve, slc=slc, metric=metric,
                       stops_enabled=stops_enabled, navigating=navigating,
                       sign_seen=0 < self._sign_ns and now_ns - self._sign_ns < SIGN_NS)
+    if (self._shown is not None and self._shown.active and self._shown.kind in ('limit', 'set') and reason.decel < SETTLE_DECEL and
+        reason.detail in ('', 'Possible stop ahead') and reason.kind in ('stop', 'speed')):
+      # The last of a slowdown to a cap happens inside its margin. It is still that slowdown.
+      reason = replace(self._shown, decel=reason.decel)
     if self._shown is not None and self._shown.active and self._shown.kind == reason.kind:
       self._candidate = None
       self._shown, self._active_ns = reason, now_ns
