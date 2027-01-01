@@ -569,8 +569,9 @@ class ProjectionOnroad:
       # The car screen has its own widget toggles; without this, location follows the comma's layout.
       weather_enabled = (None if self.customization is None else
                          bool(self.customization.get('widgets', {}).get('weather', {}).get('enabled', False)))
+      braking_enabled = bool((self.customization or {}).get('widgets', {}).get('braking', {}).get('enabled', False))
       state = self.adapter.build(self.native.shell_mode.ONROAD, now_ns=now_ns, stopped_timer_enabled=timer_enabled,
-                                 weather_enabled=weather_enabled).onroad
+                                 weather_enabled=weather_enabled, braking_enabled=braking_enabled).onroad
       if self.customization is not None:
         from openpilot.starpilot.system.starport.projection_layout import projection_customization
         if state.customization is not self._base_customization:

@@ -443,6 +443,39 @@ class TestOnroadAxes(unittest.TestCase):
     companion.sourcePlanMonoTime -= 1
     self.assertEqual(self.state(True, True).e2e_slowdown, 'Slowing')
 
+  def test_braking_reason_is_built_only_for_the_car_screen_card(self):
+    self.ui.params.put_bool('ForceStops', True, block=True)
+    sm = self.ui.sm
+    control, car = sm['carControl'], sm['carState']
+    control.latActive = control.longActive = True
+    sm['slcState'].hasCeiling = False
+    sm['deviceState'].startedMonoTime = NOW - 2_000_000_000
+    car.vEgo, car.vCruise = 16., 72.
+    lead = NS(dRel=29., vRel=-3., vLead=13., aLeadK=-1.5, radar=True, present=True)
+    sm.put('radarState', NS(leadOne=lead, leadTwo=NS(present=False)))
+    plan = NS(aTarget=-1., hasLead=True, shouldStop=False, longitudinalPlanSource='lead0', modelMonoTime=NOW - 10_000_000)
+    sm.put('longitudinalPlan', plan)
+
+    def reason(now, **kw):
+      stamp = NOW + now * 1_000_000
+      for key in sm.logMonoTime:
+        sm.logMonoTime[key] = stamp
+      return RuntimeSnapshotAdapter.build(self.adapter, ShellMode.ONROAD, now_ns=stamp, **kw).onroad.brake_reason
+
+    self.assertIsNone(reason(0))
+    self.assertIsNone(reason(0, braking_enabled=True))
+    shown = reason(200, braking_enabled=True)
+    self.assertEqual((shown.title, shown.detail), ('Car ahead', '95 ft, slowing'))
+    plan.longitudinalPlanSource = 'cruise'
+    reason(300, braking_enabled=True)
+    self.assertEqual(reason(900, braking_enabled=True).detail, 'Possible stop ahead')
+    sm.put('starpilotLongitudinalPlan', NS(version=1, driveStartMonoTime=NOW - 2_000_000_000, forceStopEpisodeMonoTime=NOW - 20_000_000,
+                                           forceStopBraking=False, forceStopHolding=False, modelMonoTime=plan.modelMonoTime, sourcePlanMonoTime=NOW))
+    self.assertEqual(reason(950, braking_enabled=True).detail, 'No stop sign seen')
+    control.longActive = False
+    self.assertFalse(reason(1000, braking_enabled=True).active)
+    self.assertIsNone(reason(3200, braking_enabled=True))
+
   def test_end_to_end_pedal_override_keeps_lead_cue_between_model_and_plan(self):
     self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
     sm = self.ui.sm

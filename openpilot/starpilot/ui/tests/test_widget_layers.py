@@ -62,7 +62,7 @@ def test_legacy_projection_order_adds_upstream_mode_widget():
   migrated = validate_layout_for_viewport(projection, (2880, 1080))
   assert migrated['widgets'][MODE_WIDGET]['enabled'] is False
   assert migrated['widgetOrder'] == [*projection['widgetOrder'], MODE_WIDGET, 'nav_home', 'nav_work',
-                                     'bookmark', 'now_playing', 'jetlink_status', 'fuel', CAR_EXIT]
+                                     'bookmark', 'now_playing', 'jetlink_status', 'fuel', 'braking', CAR_EXIT]
 
 
 def test_old_documents_keep_their_original_shape():
@@ -114,6 +114,7 @@ def test_renderer_dispatches_each_widget_in_saved_order(profile, viewport):
                              'NAV_CHIP_WIDGET': NAV_CHIP_WIDGET, 'placement': placement, 'widget_order': widget_order,
                              'RAIL_WIDGETS': RAIL_WIDGETS, 'STOPPED_TIMER_WIDGET': STOPPED_TIMER_WIDGET,
                              'render_fuel': lambda *args: seen.append('fuel'),
+                             'render_braking': lambda *args: seen.append('braking'),
                              'render_rear_fog': lambda *args: seen.append('rear_fog'), 'compact_wheel_warning': lambda state: False,
                'manual_slc_confirmation': lambda profile, state: False, 'AlertSize': NS(NONE='none', FULL='full'), 'CameraViewChoice': NS(NONE='none'),
                'rl': NS(Rectangle=lambda x, y, width, height: NS(x=x, y=y, width=width, height=height))}

@@ -81,8 +81,10 @@ def sample_state(scene: str, document: dict) -> OnroadState:
   lateral = scene not in ('long_only', 'slc_disengaged')
   longitudinal = scene not in ('aol', 'slc_disengaged')
   pending = scene in ('slc_pending', 'slc_notice')
+  from openpilot.starpilot.ui.braking_reason import BrakeReason
   from openpilot.starpilot.ui.weather import WeatherReading
-  state = OnroadState(weather=WeatherReading(21, 2, True), fuel_percent=72, fuel_range_miles=286, engaged=lateral or longitudinal, camera_available=False,
+  state = OnroadState(weather=WeatherReading(21, 2, True), fuel_percent=72, fuel_range_miles=286,
+                     brake_reason=BrakeReason('lead', 'Car ahead', '95 ft, slowing', 1.2), engaged=lateral or longitudinal, camera_available=False,
                      speed_mps=0.0 if scene in ("cem_lead", "stopped") else 22.0, cruise_kph=88.0,
                      slc_offset_schedule=OffsetSchedule((OffsetBand(0., None, 2.),)),
                      stopped_duration_s=PREVIEW_DURATION_S if scene == "stopped" else None,

@@ -19,6 +19,7 @@ from capnp.lib.capnp import _DynamicStructReader
 from openpilot.starpilot.galaxy.access import AccessStatus, GalaxyAccessOwner
 from openpilot.starpilot.car.brake_lights import detected_vehicle
 from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice, OnroadAppearance, onroad_appearance
+from openpilot.starpilot.ui.braking_reason import BrakingReasonTracker, stop_episode
 from openpilot.starpilot.ui.brand import DISPLAY_VERSION, home_description
 from openpilot.starpilot.conditional_mode.curve import CRUISING_SPEED_MPS
 from openpilot.starpilot.model_geometry import road_curvature
@@ -421,6 +422,8 @@ class RuntimeSnapshotAdapter:
     self._manual_curve_ahead = False
     self._preview_lead = None
     self._lead_candidate = None
+    self._braking = BrakingReasonTracker()
+    self._stops_enabled = False
     self._traffic_settings = ConditionalSettingsOwner(ui_state.params)
     self._traffic_context_ns: int | None = None
     self._traffic_map_fingerprint: str | None = None
@@ -515,7 +518,7 @@ class RuntimeSnapshotAdapter:
             compact_scroll_x: float = 0, sidebar_expanded: bool = True, now_ns: int | None = None,
             menu_only: bool = False, stopped_timer_enabled: bool | None = None,
             onroad_view_only: bool = False, stopped_timer_profile: str = "compact",
-            weather_enabled: bool | None = None) -> ShellSnapshot:
+            weather_enabled: bool | None = None, braking_enabled: bool = False) -> ShellSnapshot:
     replay = getattr(self.ui_state, "replay_sample", None)
     if getattr(self.ui_state, "replay_clock", None) is not None:
       if replay is not None and replay.epoch != self._replay_epoch:
@@ -551,6 +554,7 @@ class RuntimeSnapshotAdapter:
         self._appearance_value = replace(self._appearance_value, wheel_brake_lights=False)
       self._navigation_enabled = _flag(self.ui_state.params, "NavigationEnabled")
       self._turn_initiation = _flag(self.ui_state.params, "AutomaticTurnInitiation")
+      self._stops_enabled = _flag(self.ui_state.params, "ForceStops")
       self._show_curve_status = _flag(self.ui_state.params, "ShowCSCStatus")
       self._saved_safe_mode = _flag(self.ui_state.params, "SafeMode")
       try:
@@ -1096,7 +1100,15 @@ class RuntimeSnapshotAdapter:
       0 < drive_id == display_force_stop.driveStartMonoTime < display_force_stop.modelMonoTime ==
       getattr(display_plan, 'modelMonoTime', None) <= display_force_stop.sourcePlanMonoTime ==
       sm.logMonoTime['longitudinalPlan'] == sm.logMonoTime['starpilotLongitudinalPlan'])
-    onroad = OnroadState(weather_location=weather_location, developer_metrics=developer_metrics, stop_sign_observed_ns=stop_observed_ns,
+    brake_reason = None
+    if braking_enabled:
+      brake_reason = self._braking.update(
+        now_ns, drive=(drive_id, after), active=bool(started and display_long_active and not longitudinal_overridden),
+        plan=display_plan, car=display_car if display_car_valid else None, radar=display_radar,
+        stopping=stop_episode(display_force_stop, display_plan, drive_id=drive_id),
+        sign_now=factory_sign == TrafficSign.STOP or 0 < stop_observed_ns <= now_ns and now_ns - stop_observed_ns < 1_000_000_000,
+        curve=curve, slc=slc, metric=bool(ui.is_metric), stops_enabled=self._stops_enabled, navigating=displayed_navigation is not None)
+    onroad = OnroadState(brake_reason=brake_reason, weather_location=weather_location, developer_metrics=developer_metrics, stop_sign_observed_ns=stop_observed_ns,
                          palisade_traffic_sign=factory_sign, fuel_percent=fuel_percent, fuel_range_miles=fuel_range_miles,
                          palisade_traffic_sign_observed_ns=int(sm.logMonoTime['starpilotCarState']) if factory_sign else 0,
                          engaged=display_lat_active or display_long_active or longitudinal_overridden, camera_available=started,

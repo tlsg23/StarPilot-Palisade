@@ -12,6 +12,7 @@ from enum import StrEnum
 import math
 from typing import Protocol
 
+from openpilot.starpilot.ui.braking_reason import BrakeReason
 from openpilot.starpilot.ui.presentation import Profile
 from openpilot.starpilot.ui.weather import WeatherReading
 from openpilot.starpilot.ui.large_speed_geometry import (GAP, HORIZON_ACTIVE_HEIGHT, HORIZON_CARD_HEIGHT, HORIZON_CARD_PAD_Y,
@@ -278,6 +279,7 @@ class OnroadState:
   palisade_traffic_sign_observed_ns: int = 0
   fuel_percent: int | None = None
   fuel_range_miles: int | None = None
+  brake_reason: BrakeReason | None = None
 
   @property
   def signal_prompt(self) -> NavigationDisplay | None:

@@ -339,6 +339,12 @@ export const LayoutWidgetPreview = {
         <rect x="102" y="82" width="276" height="12" rx="6" fill="#ffffff" fill-opacity=".2" />
         <rect x="102" y="82" width="199" height="12" rx="6" fill="#46c86e" />
       </g>
+      <g v-else-if="widget.kind === 'braking'">
+        <rect width="520" height="116" rx="23" fill="#0f0d17" fill-opacity=".8" />
+        <rect x="20" y="22" width="8" height="72" rx="4" fill="#ffb03c" />
+        <text x="44" y="54" font-size="46" font-weight="700" fill="#f5f2fc">Car ahead</text>
+        <text x="44" y="94" font-size="34" font-weight="500" fill="#d6d2e0">95 ft, slowing</text>
+      </g>
       <g v-else-if="widget.kind === 'weather'">
         <rect x="1" y="1" :width="widget.width - 2" :height="widget.height - 2" :rx="widget.height * .1"
           :fill="palette.cardFill" :stroke="palette.cardBorder" />
