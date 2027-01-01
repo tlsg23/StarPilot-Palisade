@@ -450,7 +450,7 @@ class TestOnroadAxes(unittest.TestCase):
     control.latActive = control.longActive = True
     sm['slcState'].hasCeiling = False
     sm['deviceState'].startedMonoTime = NOW - 2_000_000_000
-    car.vEgo, car.vCruise = 16., 72.
+    car.vEgo, car.vCruise, car.brakePressed = 16., 72., False
     lead = NS(dRel=29., vRel=-3., vLead=13., aLeadK=-1.5, radar=True, present=True)
     sm.put('radarState', NS(leadOne=lead, leadTwo=NS(present=False)))
     plan = NS(aTarget=-1., hasLead=True, shouldStop=False, longitudinalPlanSource='lead0', modelMonoTime=NOW - 10_000_000)
@@ -471,10 +471,13 @@ class TestOnroadAxes(unittest.TestCase):
     self.assertEqual(reason(900, braking_enabled=True).detail, 'Possible stop ahead')
     sm.put('starpilotLongitudinalPlan', NS(version=1, driveStartMonoTime=NOW - 2_000_000_000, forceStopEpisodeMonoTime=NOW - 20_000_000,
                                            forceStopBraking=False, forceStopHolding=False, modelMonoTime=plan.modelMonoTime, sourcePlanMonoTime=NOW))
-    self.assertEqual(reason(950, braking_enabled=True).detail, 'No stop sign seen')
+    self.assertEqual(reason(950, braking_enabled=True).detail, 'Stop ahead')
     control.longActive = False
     self.assertFalse(reason(1000, braking_enabled=True).active)
-    self.assertIsNone(reason(3200, braking_enabled=True))
+    self.assertIsNone(reason(5200, braking_enabled=True))
+    car.brakePressed = True
+    self.assertIsNone(reason(5250))
+    self.assertEqual(reason(5250, braking_enabled=True).title, "You're braking")
 
   def test_end_to_end_pedal_override_keeps_lead_cue_between_model_and_plan(self):
     self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)

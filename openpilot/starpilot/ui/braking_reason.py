@@ -6,7 +6,7 @@ START_ACCEL = -.15
 END_ACCEL = -.05
 START_NS = 300_000_000
 SWITCH_NS = 500_000_000
-HOLD_NS = 2_000_000_000
+HOLD_NS = 4_000_000_000
 SIGN_NS = 5_000_000_000
 STOPPED_MPS = .3
 # A farther car is not why the model slows, so do not blame it.
@@ -77,7 +77,7 @@ def classify(plan, *, car, radar=None, stopping=False, sign_seen=False, curve=No
       detail = 'Expects a stop' if plan.shouldStop or stopping else 'No car ahead'
     return BrakeReason('model', 'Driving model', detail, decel)
   if stopping:
-    return BrakeReason('stop', 'Enhanced Stops', 'Stop sign seen' if sign_seen else 'No stop sign seen', decel)
+    return BrakeReason('stop', 'Enhanced Stops', 'Stop sign seen' if sign_seen else 'Stop ahead', decel)
   if curve is not None and curve.applied and curve.controlling:
     return BrakeReason('curve', 'Curve', '', decel)
   set_mps = car.vCruise / 3.6 if 0 < car.vCruise < 250 else None
@@ -121,6 +121,12 @@ class BrakingReasonTracker:
       self._reset(drive)
     if sign_now:
       self._sign_ns = now_ns
+    if car is not None and car.brakePressed and car.vEgo >= STOPPED_MPS:
+      self._candidate = None
+      self._shown, self._active_ns = BrakeReason('driver', "You're braking"), now_ns
+      return self._shown
+    if self._shown is not None and self._shown.kind == 'driver':
+      self._shown = replace(self._shown, active=False)
     target = float(plan.aTarget) if active and plan is not None and car is not None else math.nan
     threshold = END_ACCEL if self._shown is not None and self._shown.active else START_ACCEL
     if not math.isfinite(target) or target > threshold or car.vEgo < STOPPED_MPS:

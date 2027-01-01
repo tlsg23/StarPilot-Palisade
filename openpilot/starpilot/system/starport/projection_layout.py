@@ -153,7 +153,7 @@ def layout_metadata_for_viewport(viewport):
                           'note': 'Fuel level and miles to empty from the car. Hyundai Palisade HDA II (2023-25) only.',
                           'default': {'x': 88, 'y': 370, 'enabled': False}}
   widgets[BRAKING_WIDGET] = {'label': 'Why are we braking', 'kind': BRAKING_WIDGET, 'width': BRAKING_SIZE[0], 'height': BRAKING_SIZE[1],
-                             'colors': {}, 'note': 'What is slowing the car. Appears only while StarPilot is braking.',
+                             'colors': {}, 'note': 'What is slowing the car. Appears while StarPilot or you are braking.',
                              'default': {'x': 88, 'y': 500, 'enabled': False}}
   exit_w, exit_h = CAR_EXIT_SIZE
   widgets[CAR_EXIT] = {'label': 'Exit to car', 'kind': CAR_EXIT, 'width': exit_w, 'height': exit_h, 'colors': {},

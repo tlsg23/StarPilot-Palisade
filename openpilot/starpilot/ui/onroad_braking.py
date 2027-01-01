@@ -1,4 +1,4 @@
-"""StarPort card naming what is slowing the car. Hidden unless StarPilot is braking."""
+"""StarPort card naming what is slowing the car. Hidden unless StarPilot or the driver is braking."""
 from openpilot.starpilot.ui.braking_geometry import BRAKING_SIZE
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadState, slc_action_occludes
 from openpilot.starpilot.ui.presentation import FontRole
@@ -9,7 +9,7 @@ TEXT = rl.Color(245, 242, 252, 255)
 MUTED = rl.Color(214, 210, 224, 255)
 FADED = rl.Color(150, 146, 162, 255)
 COLORS = {'lead': rl.Color(255, 176, 60, 255), 'stop': rl.Color(255, 84, 84, 255), 'model': rl.Color(96, 165, 250, 255),
-          'curve': rl.Color(190, 130, 255, 255)}
+          'curve': rl.Color(190, 130, 255, 255), 'driver': rl.Color(84, 214, 150, 255)}
 OTHER = rl.Color(214, 210, 224, 255)
 TITLE_SIZE, DETAIL_SIZE, MIN_SIZE = 46, 34, 24
 LEFT, RIGHT = 44, 22

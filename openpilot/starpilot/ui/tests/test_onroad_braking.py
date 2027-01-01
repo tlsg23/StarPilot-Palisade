@@ -14,7 +14,7 @@ from openpilot.starpilot.ui.onroad_state import AlertSize
 
 VIEWPORT = (1920, 1080)
 STEP = 50_000_000
-CAR = NS(vEgo=16., vCruise=72.)  # 36 mph, set to 45 mph
+CAR = NS(vEgo=16., vCruise=72., brakePressed=False)  # 36 mph, set to 45 mph
 
 
 def plan(source='cruise', accel=-1., stop=False):
@@ -63,7 +63,7 @@ def test_cruise_causes():
     reason = classify(plan(), car=kw.pop('car', CAR), **kw)
     return reason.title, reason.detail
   assert read(stopping=True, sign_seen=True, slc=slc(10.)) == ('Enhanced Stops', 'Stop sign seen')
-  assert read(stopping=True) == ('Enhanced Stops', 'No stop sign seen')
+  assert read(stopping=True) == ('Enhanced Stops', 'Stop ahead')
   assert read(curve=NS(applied=True, controlling=True)) == ('Curve', '')
   assert read(slc=slc(13.4)) == ('Speed limit', 'Slowing to 30 mph')
   assert read(car=NS(vEgo=25., vCruise=72.)) == ('Set speed', 'Slowing to 45 mph')
@@ -119,19 +119,19 @@ def test_settling_onto_the_limit_keeps_naming_the_limit():
   def step(count, speed, accel, **kw):
     for _ in range(count):
       drive.now += STEP
-      reason = drive.tracker.update(drive.now, drive=1, active=True, plan=plan('cruise', accel), car=NS(vEgo=speed, vCruise=137.),
+      reason = drive.tracker.update(drive.now, drive=1, active=True, plan=plan('cruise', accel), car=NS(vEgo=speed, vCruise=137., brakePressed=False),
                                     slc=slc(16.), stops_enabled=True, **kw)
     return reason
   assert step(10, 18., -.6).detail == 'Slowing to 36 mph'
   assert step(40, 16.3, -.25).title == 'Speed limit'
   assert step(1, 16.1, -.05).title == 'Speed limit'
-  step(60, 16., 0.)
+  step(HOLD_NS // STEP + 10, 16., 0.)
   assert step(40, 16.2, -.3) is None  # Only holding the limit, as on a downhill.
   step(10, 18., -.6)
   # Harder braking at the limit, or a committed stop, is a new cause.
   step(10, 18., -.6)
   assert step(12, 16.2, -1.2).detail == 'Possible stop ahead'
-  step(60, 16., 0.)
+  step(HOLD_NS // STEP + 10, 16., 0.)
   step(10, 18., -.6)
   assert step(12, 16.2, -.3, stopping=True).title == 'Enhanced Stops'
 
@@ -141,7 +141,7 @@ def test_new_drive_and_standstill_clear_it():
   assert drive.step(10) is not None
   assert drive.step(drive=2, active=False) is None
   drive.step(10, drive=2)
-  assert drive.step(60, drive=2, car=NS(vEgo=0., vCruise=72.)) is None
+  assert drive.step(HOLD_NS // STEP + 10, drive=2, car=NS(vEgo=0., vCruise=72., brakePressed=True)) is None
 
 
 def test_card_starts_off_and_joins_older_layouts_only_on_starport():
@@ -183,3 +183,17 @@ def test_card_stays_beside_small_alerts(size, y, visible):
   with patch.object(onroad_braking, 'rl', Mock(wraps=onroad_braking.rl, draw_rectangle_rounded=Mock())):
     onroad_braking.render_braking(fonts, state)
   assert fonts.draw.called is visible
+
+
+def test_driver_braking_takes_over_at_once_engaged_or_not():
+  pressed = NS(vEgo=16., vCruise=72., brakePressed=True)
+  drive = Drive()
+  reason = drive.step(active=False, car=pressed)
+  assert (reason.title, reason.detail, reason.active) == ("You're braking", '', True)
+  drive = Drive()
+  assert drive.step(10).kind == 'lead'
+  assert drive.step(active=False, car=pressed).kind == 'driver'
+  released = drive.step(active=False)
+  assert released.kind == 'driver' and not released.active
+  assert drive.step(8).kind == 'lead'  # StarPilot's own braking replaces the lingering card.
+  assert Drive().step(10, active=False, car=NS(vEgo=0., vCruise=72., brakePressed=True)) is None
